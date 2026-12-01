@@ -825,6 +825,41 @@ def test_restart_while_the_submit_was_in_flight_warns_about_a_possible_charge(st
     assert early["error"]["message"] == job_store.INTERRUPTED_MESSAGE == early["message"]
 
 
+def test_restart_recovery_for_local_says_nothing_was_charged(store, db_path):
+    """The local stack runs on this machine and is free (D-BF3/D-BF4): a
+restart can lose a local generation, but nothing was ever charged and there
+is no dashboard to check. The task-006 live PoC (2026-12-01 window) showed
+the cloud-flavored charge warning on a local job; both recovery messages
+must be local-aware (D-006-d)."""
+    sending = _create(store, provider="local", model="kokon-h3-image", mode="text_to_image")
+    store.update_job(sending["job_id"], status="RUNNING", message="Sending to Local",
+                     request={"params": {"prompt": "x", "resolution": "1024x1024"},
+                              "provider_request": {"method": "POST",
+                                                    "url": "http://127.0.0.1:8081/upstream/"
+                                                           "kokon-h3-image/v1/images/generations",
+                                                    "body": {}}})
+    preparing = _create(store, provider="local", model="kokon-h3-image", mode="text_to_image")
+    store.update_job(preparing["job_id"], status="RUNNING", message="Preparing references")
+
+    summary = JobStore(db_path).recover_after_restart()
+    assert sorted(summary["failed"]) == sorted([sending["job_id"], preparing["job_id"]])
+
+    sent = store.get_job(sending["job_id"])
+    assert sent["status"] == "FAILED" and sent["error"]["kind"] == "interrupted"
+    assert sent["error"]["message"] == job_store.INTERRUPTED_LOCAL_DURING_SUBMIT_MESSAGE == sent["message"]
+    text = sent["message"].lower()
+    assert "local stack" in text and "cannot be resumed" in text and "run it again" in text
+    assert "nothing was charged" in text
+    assert "dashboard" not in text and "billed twice" not in text and "kie" not in text and "piapi" not in text
+
+    early = store.get_job(preparing["job_id"])
+    assert early["status"] == "FAILED" and early["error"]["kind"] == "interrupted"
+    assert early["error"]["message"] == job_store.INTERRUPTED_LOCAL_MESSAGE == early["message"]
+    text = early["message"].lower()
+    assert "reached the local stack" in text and "nothing ran" in text and "run it again" in text
+    assert "dashboard" not in text and "charged" not in text
+
+
 # ---------------------------------------------------------------- annotate: cost
 
 

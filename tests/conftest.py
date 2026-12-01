@@ -28,11 +28,16 @@ if str(ROOT) not in sys.path:
 # folder), and backend.origin_guard builds the CORS/origin allow-list from the
 # ports and BLOCKFLOW_ALLOWED_ORIGINS (the defaults apply when unset). Any
 # value the shell held is dropped here, before any test imports the backend;
-# tests that exercise these settings set their own with monkeypatch.
+# tests that exercise these settings set their own with monkeypatch. They are
+# set to the empty string, not deleted: backend.config._load_env_file injects
+# a repo .env value only for names the environment does not hold, so an
+# empty-but-present name keeps the repository .env (a supported way to give
+# the app a LAN origin, task-006) out of the test session too. Every reader
+# of these names treats "" as unset.
 SESSION_DATA_DIR = Path(tempfile.mkdtemp(prefix="blockflow-test-data-"))
 os.environ["BLOCKFLOW_DATA_DIR"] = str(SESSION_DATA_DIR)
 for _name in ("BLOCKFLOW_HOME", "FRONTEND_PORT", "BACKEND_PORT", "BLOCKFLOW_ALLOWED_ORIGINS", "BLOCKFLOW_ADVANCED"):
-    os.environ.pop(_name, None)
+    os.environ[_name] = ""
 atexit.register(shutil.rmtree, SESSION_DATA_DIR, ignore_errors=True)
 
 

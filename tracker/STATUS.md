@@ -4,6 +4,66 @@ Dated log, newest first. One entry per task close (or owner interaction that
 moves the plan). Ends with the decision checklist and the queue.
 
 ---
+Updated 2026-12-01, latest still (**task-006 in progress: the live PoC battery is done — every acceptance criterion except the owner's visual verdict; the task stays current until D-006-a**):
+
+- **The battery (three window jobs, `_jobs/bf006-battery/`; every window
+  restored the session model to a verified 200 before its DONE marker):**
+  validate-key valid in <1 s ("30 doors configured"); t2i on all three
+  doors at 1024x1024 (fixed prompt, label "WP1 battery") — qwen-turbo
+  **29 s** (4 s cold boot), klein **26 s** (1 s), h3 **19 s** (0–3 s, warm
+  page cache); i2i on h3 editing its own t2i output in **65 s** (door warm).
+  Every job COMPLETED with `cost {0, local}`; files in `output/byok/`.
+  Door VRAM peaks (2 s sampler): qwen-turbo 14.7 GB, klein 13.7 GB, h3
+  18.5/19.0 GB (i2i) — all fit the 24 GB card; vLLM alone holds 23.7 GB,
+  which is why the router evicts it for every door request.
+- **Interrupt semantics, proven in the gateway journal (window 3, 7 s
+  grace — window 2's 10 s/5 s attempts found the doors simply too fast at
+  1024x1024):** cancel mid-generation → job **CANCELLED in 8 s**, no output
+  file, and the door kept sampling to completion *after* the client
+  disconnect (only an explicit model unload stopped it — D-BF4, unambiguous
+  for the restart job, which the journal shows **starting sampling after**
+  its 499). Restart mid-generation (owner-approved) → app down 1 s, back in
+  4 s, `doctor --expect-running` green, job **FAILED** on startup recovery,
+  orphaned result never stored.
+- **Two defects found and fixed (TDD, in-task scope):** **W2 (D-006-d)** —
+  startup recovery said of a lost *local* job "check your provider
+  dashboard… not billed twice"; `job_store.recover_after_restart` now picks
+  local-aware wordings (`INTERRUPTED_LOCAL_*` — "the local stack is free, so
+  nothing was charged; run it again"). **W3 (D-006-e)** — a legitimate repo
+  `.env` (the LAN origin, below) leaked into the test session through
+  `config._load_env_file` and broke `test_session_env`; `tests/conftest.py`
+  now pins the five session vars to the empty string (present-but-empty
+  blocks the injection; every reader treats "" as unset). Recorded, not
+  fixed, **D-006-f**: a job cancelled by a *process kill* mid-door-call keeps
+  the bare "Cancelled" (the D-002-d annotation needs the surviving worker;
+  status/file/D-BF4 all correct — a faithful repro test of the annotation
+  path passes, so this was window-3 test-design interference, not an app
+  bug).
+- **Owner access (this turn):** both servers now listen on **0.0.0.0** via
+  the git-ignored repo `.env` (`BLOCKFLOW_ALLOWED_ORIGINS=
+  http://192.168.0.202:47300` — the box's LAN IP), so the owner's phone
+  (WireGuard → LAN) opens the app at `http://192.168.0.202:47300` and the
+  origin guard accepts that origin for changes. The gateway key was injected
+  into the settings store through the owner-authorized script (never
+  printed, never committed; the store reports last4 `635f`), and the app was
+  restarted to run the fixed code.
+- **Gates:** ruff clean; pytest **3446 passed** / 28 skipped; fastmcp MCP
+  553 passed; tsc clean; ESLint 0 errors (19 pre-existing warnings,
+  unchanged); Vitest 2480/2480.
+- **Pending:** the owner's visual verdict on the battery images (D-006-a):
+  three apples + the water-glass edit under
+  `~/.local/share/blockflow-studio/output/byok/{c20eccb1,762dea0b,ec434a8e,
+  f4e6f28e}_1.png`, or the Artifacts page (filter Source: any, label "WP1
+  battery"). On ADOPT: task-006 → done, **WP1 complete**, queue becomes WP2
+  (parked on the owner's GO for the H3 video door).
+
+**Queue:** `todo/` still holds **task-006** (live PoC — current; awaiting
+the owner's visual verdict). Parked on their triggers: 007–010 (WP2),
+011–016 (owner triggers).
+
+---
+---
+
 Updated 2026-12-01, later still (**task-005 closed: the MCP and the budget speak the local provider — $0 is a known cost everywhere; task-006, the live PoC, is now current**):
 
 - **No product fix was needed (D-005-a).** The audit the task asked for
@@ -313,9 +373,9 @@ task). Parked on their triggers: 002–006 (each = previous task done),
 
 ## Queue
 
-- **todo/** (oldest = current): task-005 MCP and budget for local
-- **parked/**: task-006 live PoC verification (WP1 close);
-  task-007 H3 video door → task-008 local video execution → task-009 ledger
-  video → task-010 video live close (WP2); task-011 prompt writer, task-012
-  TTS, task-013 STT, task-014 Ref2VA/omni, task-015 few-step turbo, task-016
-  fork hardening (WP3, owner triggers).
+- **todo/** (oldest = current): task-006 live PoC verification (awaiting the
+  owner's visual verdict; the battery is done and its findings recorded)
+- **parked/**: task-007 H3 video door → task-008 local video execution →
+  task-009 ledger video → task-010 video live close (WP2); task-011 prompt
+  writer, task-012 TTS, task-013 STT, task-014 Ref2VA/omni, task-015 few-step
+  turbo, task-016 fork hardening (WP3, owner triggers).

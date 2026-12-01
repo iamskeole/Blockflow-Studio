@@ -1735,3 +1735,46 @@ def test_local_cancel_while_saving_the_result_discards_the_file(env):
     assert not list((env.out / "byok").glob("*"))
     assert not src.exists()
 
+
+class _GatedLocalTransport:
+    """A synchronous door that blocks inside the HTTP transport until
+released, so a cancel can land while the call is in flight (the live case:
+a ~20 s door call, the cancel route's thread flipping the store meanwhile)."""
+
+    def __init__(self, response: HttpResponse):
+        self.response = response
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def __call__(self, method, url, headers, body, timeout):
+        self.entered.set()
+        self.release.wait(WAIT)
+        return self.response
+
+
+def test_local_cancel_mid_transport_call_keeps_the_d002d_wording_and_remote_id(env):
+    """Live PoC finding (task-006, 2026-12-01 window): a cancel that lands
+while the synchronous door call is in flight left the job with the bare
+store wording 'Cancelled' and no remote_job_id — the worker's D-002-d
+annotation never landed. The job must end CANCELLED with the local
+wording, the door's id recorded (the door call did happen), and nothing
+kept."""
+    settings_store.set_credential("local_gateway_key", LOCAL_KEY)
+    _ledger_allows_local(env)
+    gate = _GatedLocalTransport(HttpResponse(
+        200, json.dumps({"created": 1, "data": [
+            {"b64_json": base64.b64encode(_PNG).decode(), "generation_info": "ok"}],
+            "output_format": "png"}).encode()))
+    env.use_transport("local", gate)
+    job = _start_local(env, _local_plan())
+    assert gate.entered.wait(WAIT), "the worker never reached the door call"
+    env.store.request_cancel(job["job_id"])  # exactly what POST /api/jobs/{id}/cancel does
+    gate.release.set()  # the door finishes; the worker must see the cancel on return
+    final = finish(job)
+    assert final["status"] == "CANCELLED"
+    assert final["message"] == ("Cancelled. Local inference had already finished; BlockFlow did not keep "
+                                "the result.")
+    assert final["remote_job_id"]  # the door call happened; its id is kept (D-002-d)
+    assert final["outputs"] == []
+    assert not list((env.out / "byok").glob("*"))  # the finished result was discarded
+

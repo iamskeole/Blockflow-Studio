@@ -66,6 +66,17 @@ INTERRUPTED_DURING_SUBMIT_MESSAGE = (
     "be resumed. The provider may have accepted and charged for it: check your "
     "provider dashboard before running it again so you are not billed twice."
 )
+# The local stack runs on this machine and is free (D-BF3/D-BF4): the same two
+# moments, told in local terms — nothing was ever charged, and there is no
+# dashboard to check (task-006 live PoC, D-006-d).
+INTERRUPTED_LOCAL_MESSAGE = (
+    "BlockFlow restarted before this job reached the local stack, so nothing ran. "
+    "Run it again."
+)
+INTERRUPTED_LOCAL_DURING_SUBMIT_MESSAGE = (
+    "BlockFlow restarted while this job was running on the local stack, so it cannot "
+    "be resumed. The local stack is free, so nothing was charged; run it again."
+)
 
 # Matched against a normalised name (lowercase, `-` and spaces -> `_`): the
 # LAST segment must be a secret word, so `api_key` / `x-api-key` /
@@ -657,7 +668,9 @@ class JobStore:
         A job whose provider request was already stored died while the submit
         was in flight: it fails with INTERRUPTED_DURING_SUBMIT_MESSAGE (the
         provider may have accepted and billed it), any other with
-        INTERRUPTED_MESSAGE.
+        INTERRUPTED_MESSAGE. Jobs of the local provider fail with the
+        local-aware wordings instead (the local stack is free and local:
+        nothing was ever charged).
 
         Returns {"failed": [job_id...], "resumable": [job_id...]}.
         """
@@ -671,8 +684,13 @@ class JobStore:
             def change(j: dict[str, Any]) -> bool:
                 if not can_transition(j["status"], JobStatus.FAILED) or j.get("remote_job_id"):
                     return False
-                message = (INTERRUPTED_DURING_SUBMIT_MESSAGE if (j.get("request") or {}).get("provider_request")
-                           else INTERRUPTED_MESSAGE)
+                in_flight = bool((j.get("request") or {}).get("provider_request"))
+                if j.get("provider") == "local":
+                    message = (INTERRUPTED_LOCAL_DURING_SUBMIT_MESSAGE if in_flight
+                               else INTERRUPTED_LOCAL_MESSAGE)
+                else:
+                    message = (INTERRUPTED_DURING_SUBMIT_MESSAGE if in_flight
+                               else INTERRUPTED_MESSAGE)
                 j["status"] = JobStatus.FAILED
                 j["error"] = {"kind": ErrorKind.INTERRUPTED, "message": message}
                 j["message"] = message

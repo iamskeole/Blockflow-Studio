@@ -56,12 +56,12 @@ task-010): **~10× real-time** (turbo, 0.8–1 MP), **~15–25× real-time**
 
 | Door | Weights (known from the box) | Forecast per image | Reality |
 |---|---|---|---|
-| `kokon-h3-image` | ~18.9 GB (Q4_K_M DiT 12.7 + 2D VAE 1.1 + P-H3 TE 5.1) | ~1–2 min (the makers' 6-step model) | — (task-006) |
-| `kokon-qwen-image-2.1-turbo` | (box yaml; not measured here) | ~20–60 s (turbo class) | — (task-006) |
-| `kokon-qwen-image-2.1-full` | (box yaml) | ~1–2 min (full class) | — (only if the battery includes it) |
-| `kokon-flux-image-3-klein` | (box yaml) | ~20–40 s (small engine) | — (task-006) |
-| Any door, cold boot | | ~30–90 s (h3's 8.5-min figure above is the upper-bound precedent) | — (task-006) |
-| i2i edit (h3 door) vs its t2i | | same order of magnitude (same DiT) | — (task-006) |
+| `kokon-h3-image` | ~18.9 GB (Q4_K_M DiT 12.7 + 2D VAE 1.1 + P-H3 TE 5.1) | ~1–2 min (the makers' 6-step model) | **~18–20 s** t2i @ 1024x1024 (measured 19 s, warm door; VRAM 18.5 GB) — the 6-step FLOW model runs well under the 1–2 min band: 12B Q4_K_M on the 3090 does the whole 1024x1024 in ~18 s of sampling + 1.5 s conditioning/VAE (gateway journal, window 3) |
+| `kokon-qwen-image-2.1-turbo` | (box yaml; not measured here) | ~20–60 s (turbo class) | **~22–25 s** generation (29 s incl. 4 s cold boot; VRAM 14.7 GB) — in band |
+| `kokon-qwen-image-2.1-full` | (box yaml) | ~1–2 min (full class) | not in the battery (not a ledger door) |
+| `kokon-flux-image-3-klein` | (box yaml) | ~20–40 s (small engine) | **~25 s** (26 s incl. 1 s cold boot; VRAM 13.7 GB) — in band |
+| Any door, cold boot | | ~30–90 s (h3's 8.5-min figure above is the upper-bound precedent) | **1–4 s warm page cache, ~10 s fully cold (h3)** — far faster than the band: the daemon boots the sd-server directly from NVMe (no docker layer); h3's tensor loads took 3.9 s + 1.6 s + 0.4 s in the 2026-12-01 journal |
+| i2i edit (h3 door) vs its t2i | | same order of magnitude (same DiT) | **~3.4× the t2i** (65 s vs 19 s, warm door; VRAM 19.0 GB): the edit reference costs an extra encoder pass + conditioning before the same 6-step sampling |
 
 ## 3. Cost / budget (by design, not measured)
 
