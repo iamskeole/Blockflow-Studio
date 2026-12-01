@@ -375,3 +375,26 @@ def test_local_estimate_is_zero_for_every_valid_request(model_id, mode, refs):
     assert "no provider charge" in est["basis"]
     assert pricing.estimate_cost("local", model_id, mode,
                                  {"prompt": "a lighthouse", "resolution": "1024x1024"}, refs) == est
+
+
+def test_estimate_route_for_local_is_exact_zero(client):
+    """The route the app and the MCP use: a local request estimates at exactly
+    zero, never null and never "unknown cost" (task-005)."""
+    body = client.post("/api/generation/estimate", json={
+        "provider": "local", "model": "kokon-h3-image", "mode": "text_to_image",
+        "params": {"prompt": "a fox"}, "references": []}).json()
+    assert body["estimate"] == {"amount": 0, "unit": "usd", "usd_equivalent": 0,
+                                "basis": "Free — the model runs on this machine, so there is no provider charge.",
+                                "source": "", "as_of": None, "confidence": "listed",
+                                "price_source": None, "price_updated_at": None}
+    assert "unavailable" not in body  # a known zero: the refusal shape is absent
+
+
+def test_estimate_route_for_local_with_mcp_source_is_exact_zero(client):
+    # MCP-sourced requests take the measured-estimate path; local still returns
+    # the same exact zero (a known 0.0, which the budget must not call unknown).
+    body = client.post("/api/generation/estimate", json={
+        "provider": "local", "model": "kokon-h3-image", "mode": "text_to_image",
+        "params": {"prompt": "a fox"}, "references": [], "source": "mcp"}).json()
+    assert body["estimate"]["amount"] == 0 and body["estimate"]["usd_equivalent"] == 0
+    assert "unavailable" not in body

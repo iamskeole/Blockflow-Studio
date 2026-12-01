@@ -1,4 +1,4 @@
-# Task-006 (parked — trigger: task-005 done) — live PoC verification on the box
+# Task-006 (current — its trigger fired: task-005 closed) — live PoC verification on the box
 
 **Created:** 2026-12-01. WP1 step 6 — the end-to-end proof, in vivo.
 

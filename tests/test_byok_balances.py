@@ -211,6 +211,21 @@ def test_configured_local_balance_is_unavailable_without_a_call(env):
     assert transports["local"].calls == []
 
 
+def test_only_local_configured_reports_all_rows_without_crashing(env):
+    # A box user who saved just the gateway key: the balances surface answers
+    # for all three providers, and no provider call is attempted (task-005).
+    transports, _ = env
+    settings_store.set_credential("local_gateway_key", "gw-LOCAL-SECRET-1234567890")
+    rows = _by_provider(balances.get_balances())
+    assert set(rows) == {"kie", "piapi", "local"}
+    assert rows["kie"]["configured"] is False and rows["kie"]["status"] == "not_configured"
+    assert rows["piapi"]["configured"] is False and rows["piapi"]["status"] == "not_configured"
+    assert rows["local"] == {"provider": "local", "label": "Local", "configured": True,
+                             "status": "unavailable", "message": "Local inference has no account balance.",
+                             "fetched_at": 1_000.0}
+    assert transports["kie"].calls == [] and transports["piapi"].calls == [] and transports["local"].calls == []
+
+
 def test_one_provider_failing_does_not_fail_the_other(env):
     transports, _ = env
     settings_store.set_credential("kie_api_key", KIE_KEY)

@@ -4,6 +4,43 @@ Dated log, newest first. One entry per task close (or owner interaction that
 moves the plan). Ends with the decision checklist and the queue.
 
 ---
+Updated 2026-12-01, later still (**task-005 closed: the MCP and the budget speak the local provider — $0 is a known cost everywhere; task-006, the live PoC, is now current**):
+
+- **No product fix was needed (D-005-a).** The audit the task asked for
+  found no falsy-0 bug: `mcp_budget.check` tests `cost is None` (never
+  truthiness), `usd_value` maps a zero dict to `0.0`, and
+  `learned_prices._actual` returns `None` for any unit that is not Kie
+  credits or PiAPI dollars, so `learn()` short-circuits before it touches
+  the table. Tasks 001-004 had already made the machinery local-safe; this
+  task pins that with tests rather than changing code.
+- **Pinned tests (19 new):** the estimate route returns the exact zero dict
+  for local (app and MCP-source paths); a $0 local charge teaches no
+  learned price and raises no phantom price-change (even a hypothetical
+  positive one); with only the gateway key saved, `GET /api/providers/
+  balances` answers all three rows without a single call; the MCP tools —
+  `list_models` (key state reflected, `provider=local` filter),
+  `get_balances` (the honest "no account" row), `estimate_cost` (usd 0.0,
+  never a refusal), `generate` wait (`file_path` + zero cost); and a new
+  `tests/test_mcp_budget_local.py` on the real backend with only the
+  gateway key: default budget → 200, completed t2i and i2i jobs, file on
+  disk, `job.cost` {0, local}; under a limit → counts $0; zero limit →
+  402 `budget_exceeded` with no job row (D-005-d: never
+  `budget_unknown_cost`); the i2i reference stays local (never uploaded).
+- **The LLM-facing contract (D-005-c):** the four MCP tool docstrings that
+  said "Kie or PiAPI" now name the local provider and that it is free.
+  No code path changed; the catalog, routes and budget behave as before.
+- **Gates:** ruff clean; pytest 3444 passed; MCP (fastmcp) 553 passed; tsc
+  clean; ESLint 0 errors (19 pre-existing warnings, unchanged); Vitest
+  2480/2480 (one first-run flake, two clean runs since — no frontend files
+  touched); production build green.
+
+**Queue:** `todo/` now holds **task-006** (live PoC verification on the box
+— current task; its trigger fired with this close: the end-to-end proof,
+in vivo, the WP1 demo the owner can see). Parked on their triggers: 007–010
+(WP2), 011–016 (owner triggers).
+
+---
+---
 
 Updated 2026-12-01, even later (**task-004 closed: the owner can now paste the box's gateway key in Settings and the local models light up; task-005 is now current**):
 

@@ -1,4 +1,4 @@
-# Task-005 (parked — trigger: task-004 done) — MCP and budget for the local provider
+# Task-005 (done — closed 2026-12-01) — MCP and budget for the local provider
 
 **Created:** 2026-12-01. WP1 step 5.
 
@@ -47,5 +47,35 @@ neither blocking nor confusing.
 
 ## decisions
 
-- (record as made) whether `Cost.unit` for local is `"local"` or `"credits"`
-  — the unit string is user-visible in artifacts; lean `"local"`.
+- D-005-a: no falsy-0 bug — `mcp_budget.check` tests `cost is None` (not
+  truthiness), `usd_value` returns `0.0` for a zero dict, and
+  `learned_prices._actual` returns `None` for any unit that is not Kie
+  credits / PiAPI dollars, so `learn()` short-circuits before the table. The
+  machinery was already local-safe after tasks 001-004; this task pins that
+  with tests instead of changing code.
+- D-005-b: `Cost.unit` for a finished local job is `"local"` (the open item
+  from the task file): the artifacts page shows `$0.00 (local)`, honest and
+  distinct from any cloud unit.
+- D-005-c: the MCP tool docstrings (the LLM-facing contract) now name the
+  local provider: `list_models` (`kie, piapi, local`), `get_balances` ("no
+  account"), `generate`/`generate_batch` ("the local provider runs on the
+  user's own machine and is free").
+- D-005-d: pinned documented behaviour — a zero limit still blocks a free
+  local job with `budget_exceeded` (never `budget_unknown_cost`), matching
+  the rule that a zero limit blocks even free generations.
+
+## outcome (2026-12-01, committed)
+
+- New tests: `tests/test_byok_pricing.py` (estimate route exact zero, incl.
+  the MCP-source path), `tests/test_learned_prices.py` (local charges teach
+  nothing and are never price-checked), `tests/test_byok_balances.py` (only
+  local configured: all three rows, no crash, no calls),
+  `tests/test_mcp_tools.py` (list_models key-state + provider filter, the
+  balances no-account row, estimate_cost $0, generate wait with `file_path`
+  and zero cost), `tests/test_mcp_budget_local.py` (new: real backend, only
+  the gateway key saved — default budget 200 + completed job + written file;
+  under a limit counts $0; zero limit → 402 `budget_exceeded` with no job
+  row; i2i reference stays local).
+- Docstring updates in `blockflow_mcp/` only. No production code path changed.
+- Gates: ruff clean; pytest 3444 passed; MCP (fastmcp) 553 passed; tsc clean;
+  ESLint 0 errors (19 pre-existing warnings); Vitest 2480 passed; build green.

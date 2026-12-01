@@ -29,11 +29,13 @@ def list_models(mode: str = "", provider: str = "") -> dict[str, Any]:
     Each model has: `id`, `name`, `kind` (image | video output), `nsfw`
     (true when the model allows adult content), `fast` (true when the provider
     lists it as the faster variant of a model), `modes` it supports, and per
-    provider (`kie`, `piapi`) whether it is `available` now and, if not, the
-    `reason` (usually: no API key saved for that provider in Settings).
+    provider (`kie`, `piapi`, `local`) whether it is `available` now and, if
+    not, the `reason` (usually: no API key saved for that provider in
+    Settings).
 
     Filter with `mode` (text_to_image, image_to_image, text_to_video,
-    image_to_video, omni_reference_to_video) and/or `provider` (kie, piapi).
+    image_to_video, omni_reference_to_video) and/or `provider` (kie, piapi,
+    local).
     These five modes are the only ones that exist. Next step: `get_model` for
     the full settings of one model, provider and mode."""
     catalog = _catalog()

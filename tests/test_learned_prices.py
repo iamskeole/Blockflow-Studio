@@ -284,3 +284,23 @@ def test_token_priced_models_are_never_learned_as_a_per_image_price(env):
     req = ("kie", "gpt-image-2.6", "text_to_image", {"prompt": "a lighthouse", "settings": {"tier": "flare"}}, [])
     assert learned_prices.learn(*req, cost(40)) is None
     assert learned_prices.lookup(("kie", "gpt-image-2-6/flare-text-to-image", "credits_per_image", "1k", None)) is None
+
+
+def test_local_charges_teach_nothing_and_are_never_price_checked(env):
+    # The local door bills nothing: a $0 local charge (and even a hypothetical
+    # positive one) must not enter the learned-price table, and it has no
+    # ledger row to price-check against (task-005: no pollution, no phantom
+    # "price change" report).
+    _, monkeypatch = env
+    check = learned_prices.learn("local", "kokon-h3-image", "text_to_image",
+                                 {"prompt": "a fox", "resolution": "1024x1024"}, [],
+                                 cost(0, "local"))
+    assert check is None
+    learned_prices.learn("local", "kokon-h3-image", "text_to_image",
+                         {"prompt": "a fox", "resolution": "1024x1024"}, [],
+                         cost(5, "local"))
+    con = learned_prices._connect()
+    try:
+        assert con.execute("SELECT COUNT(*) FROM learned_prices").fetchone()[0] == 0
+    finally:
+        con.close()

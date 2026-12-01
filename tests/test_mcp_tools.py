@@ -670,3 +670,96 @@ def test_unreachable_message_points_at_the_clone_not_npm():
     text = unreachable_message("http://127.0.0.1:47301", ConnectionRefusedError())
     assert "uv run app.py" in text and "BLOCKFLOW_URL" in text
     assert "npx" not in text and "npm" not in text
+
+# ================================================================== the local provider
+#
+# The third provider is the box's own gateway: the key state flows through the
+# catalog like any other, its estimate is a known zero (never "unknown cost"),
+# and its completed job reports a $0 local charge (task-005).
+
+LOCAL_T2I = {"provider": "local", "model": "kokon-h3-image", "mode": "text_to_image", "prompt": "a fox"}
+LOCAL_MODELS = {"kokon-h3-image", "kokon-qwen-image-2.1-turbo", "kokon-flux-image-3-klein"}
+
+
+def _catalog_local_configured():
+    import copy
+
+    catalog = copy.deepcopy(CATALOG)
+    catalog["providers"]["local"]["configured"] = True
+    for model in catalog["models"]:
+        entry = (model.get("providers") or {}).get("local")
+        if entry is not None:
+            entry["configured"] = True
+            entry["available"] = True
+            entry.pop("unavailable_reason", None)
+            for spec in (entry.get("modes") or {}).values():
+                if spec.get("supported"):
+                    spec["available"] = True
+                    spec.pop("unavailable_reason", None)
+    return catalog
+
+
+def test_list_models_local_models_follow_the_local_key(backend):
+    by_id = {m["id"]: m for m in list_models(mode="text_to_image")["models"]}
+    assert set(by_id) >= LOCAL_MODELS  # all three doors are listed
+    for model_id in LOCAL_MODELS:
+        entry = by_id[model_id]["providers"]["local"]
+        assert entry["available"] is False and entry["reason"] == "Requires a Local API key"
+    assert list_models(mode="text_to_image")["providers"]["local"]["key_saved"] is False
+
+    backend.on("GET", "/api/providers/catalog", _catalog_local_configured())
+    by_id = {m["id"]: m for m in list_models(mode="text_to_image")["models"]}
+    for model_id in LOCAL_MODELS:
+        entry = by_id[model_id]["providers"]["local"]
+        assert entry["available"] is True and entry["reason"] is None
+    assert list_models(mode="text_to_image")["providers"]["local"]["key_saved"] is True
+
+
+def test_list_models_filter_by_the_local_provider(backend):
+    backend.on("GET", "/api/providers/catalog", _catalog_local_configured())
+    res = list_models(provider="local")
+    assert res["ok"] is True and res["models"]
+    assert all("local" in m["providers"] for m in res["models"])
+    assert "seedream-5-pro" not in {m["id"] for m in res["models"]}  # Kie-only model drops out
+
+
+def test_get_balances_carries_the_local_no_account_row(backend):
+    backend.on("GET", "/api/providers/balances", {"ok": True, "balances": [
+        {"provider": "local", "label": "Local", "configured": True, "status": "unavailable",
+         "message": "Local inference has no account balance.", "fetched_at": 1.0}]})
+    res = get_balances()
+    assert res["ok"] is True
+    [row] = res["balances"]
+    assert row["status"] == "unavailable" and row["message"] == "Local inference has no account balance."
+
+
+def test_estimate_cost_tool_for_local_is_zero_usd(backend):
+    backend.on("POST", "/api/generation/estimate", lambda call: (
+        200, {"ok": True, "estimate": {"amount": 0, "unit": "usd", "usd_equivalent": 0,
+                                       "basis": "Free — the model runs on this machine, so there is no provider charge.",
+                                       "confidence": "listed"}, "unavailable": None}))
+    res = estimate_cost(**LOCAL_T2I)
+    assert res["ok"] is True and res["estimate"]["amount"] == 0 and res["estimate"]["usd_equivalent"] == 0
+    assert res["usd"] == 0.0  # a known zero, not None
+    assert "problems" not in res  # a zero estimate is a number, not a refusal
+
+
+def test_generate_local_waits_and_reports_zero_cost(backend):
+    (backend.out / "byok").mkdir()
+    (backend.out / "byok" / "j9_1.png").write_bytes(b"PNG")
+    backend.on("POST", "/api/generation/estimate", lambda call: (
+        200, {"ok": True, "estimate": {"amount": 0, "unit": "usd", "usd_equivalent": 0,
+                                       "confidence": "listed"}, "unavailable": None}))
+    backend.on("POST", "/api/generation/submit",
+               lambda call: (200, {"ok": True, "job": job("j9", provider="local", model="kokon-h3-image")}))
+    done = job("j9", "COMPLETED", provider="local", model="kokon-h3-image",
+               cost={"amount": 0.0, "unit": "local", "usd_equivalent": None},
+               outputs=[{"kind": "image", "url": "file:///tmp/door-output.png",
+                         "local_url": "/outputs/byok/j9_1.png"}], completed_at=2.0)
+    backend.on_job("j9", job("j9", "RUNNING", provider="local", model="kokon-h3-image"), done)
+    result = generate(**LOCAL_T2I, wait=True, label="Local door")
+    assert result["ok"] is True and result["status"] == "COMPLETED"
+    assert result["estimate_usd"] == 0.0
+    final = result["job"]
+    assert final["cost"] == {"amount": 0.0, "unit": "local", "usd_equivalent": None}
+    assert final["outputs"][0]["file_path"] == str(backend.out / "byok" / "j9_1.png")
