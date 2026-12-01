@@ -22,6 +22,57 @@ state, **committed to the fork** (the recovery path on box failure; excluded
 from any upstream PR) and never read from or linked to by other tracked
 files (this preamble excepted).
 
+**GPU handoff (the window protocol — read before any work that needs a free GPU).**
+This agent runs on the box and is served by the llama-swap gateway at
+`127.0.0.1:8081` (currently `qwen3.8-27b` on vLLM; check `$PI_MODEL`). The
+gateway fronts every model on the one 24 GB card (one GPU model at a time);
+its matrix router is the sole eviction authority, and its FIFO scheduler
+never cuts an in-flight request — a request that would evict a busy tenant
+just queues until it drains. The gateway key lives in
+`/home/p/ml/backends/_configs/gateway.key` (0600): read it at runtime; never
+copy it into this repo, a log or the chat. Any work that needs the card free
+(a local generation through the fork's `local` provider, a door A/B, a model
+build) runs as a **window**: one foreground, blocking POSIX `sh` job script,
+dispatched as a single blocking tool call from this session (precedents:
+`/home/p/ml/backends/_jobs/models-041-window/job.sh`, `sam-window-036`,
+`hq033-window`). When the call is dispatched the session's own in-flight
+request drains, so the job's first gateway request evicts the session's model
+immediately and the job runs on the bare card; the session's inference is
+suspended for the whole call (never polling), and when the call returns,
+marker plus digest and log tails are injected into the session and the next
+inference resumes — but only if the job restored the runtime first. Rules:
+1. Every model request goes **through the gateway** with the Bearer key — the
+daemon boots models on demand and only from gateway requests (a probe on an
+engine port starts nothing), and the requested model must exist and be
+enabled in the gateway config. 2. The job's last actions, in order: unload
+every door it booted, then any engine that hangs on SIGTERM get SIGKILL
+(real incident: a llama-server MTP drafter held ~6 GB for 25 minutes and
+blocked the revival), poll `nvidia-smi` until the card is drained (< ~3 GB),
+then boot the session's model with a one-token request through the gateway
+and poll for a real `200` (`/health` lies while an engine loads; a cold vLLM
+boot is ~1–2 min; a `503` means still loading). 3. Only then write the
+DONE/FAIL marker, **last** — a marker always means "the session's runtime is
+back" (a FAIL marker says so and names what still needs manual attention).
+4. Work that outlives one blocking call writes `DONE`/`FAIL`/`TIMEOUT` marker
+files in its job dir and the session blocks on them:
+`sh /home/p/ml/wait-marker.sh <jobdir> <cap-seconds>` (first marker wins;
+returns marker + digest + log tails + live state in one payload). 5. A
+gateway **config change** (`/home/p/ml/backends/_configs/llama-swap.yaml`)
+is a full-box reset: the daemon watches the file (`-watch-config`), restarts
+on a change and group-kills every loaded model (one `500` per live stream —
+expected collateral, clients retry), and it never re-seeds `.last-good`
+itself. A config edit therefore happens inside a window: make all changes in
+one staged file, validate it (`llama-swap-linux-amd64 -config <file>
+-validate`), swap atomically (`cp new <…>.new && mv -f <…>.new
+llama-swap.yaml`), wait for the `configuration reloaded` journal line (a
+rejected edit leaves `.last-good` live), re-seed it (`cp … .last-good`,
+chmod 600), prove the new behaviour through the keyed gateway, restore the
+session's model, marker last (runbook:
+`/home/p/ml/backends/_configs/adding-a-model.md`). 6. Never run two windows
+at once; other processes' GPU requests queue behind yours rather than being
+cut, so a window never breaks a running user job — it only delays it until
+the session's request drains.
+
 **What this is.** BlockFlow Studio is a local app for building left-to-right
 pipelines of blocks that generate images and videos with the user's own Kie and
 PiAPI API keys. A FastAPI backend and a Next.js frontend run on the user's
