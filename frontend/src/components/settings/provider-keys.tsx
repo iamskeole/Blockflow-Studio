@@ -1,19 +1,38 @@
 import { ExternalLink } from 'lucide-react'
 
 import { PROVIDER_REFERRALS } from '@/lib/provider-referrals'
-import type { CredentialName, KeyProvider } from '@/lib/settings/client'
+import type { CloudProvider, CredentialName, KeyProvider } from '@/lib/settings/client'
 import { cn } from '@/lib/utils'
 
-/** Display metadata for the two BYOK providers, shared by Settings and onboarding. */
+/** Display metadata for the BYOK providers, shared by Settings and onboarding.
+ * The cloud rows get a sign-up link; the local row points at the box's
+ * gateway key file instead (there is nothing to sign up for). */
 export type ProviderKeySpec = {
   provider: KeyProvider
   credential: CredentialName
   label: string
+  /** Overrides the row's default "you pay the provider" help text. */
+  description?: string
 }
 
-export const PROVIDER_KEY_SPECS: readonly ProviderKeySpec[] = [
+export { CloudProvider }
+
+export const CLOUD_KEY_SPECS: readonly (ProviderKeySpec & { provider: CloudProvider })[] = [
   { provider: 'kie', credential: 'kie_api_key', label: 'Kie' },
   { provider: 'piapi', credential: 'piapi_api_key', label: 'PiAPI' },
+]
+
+export const PROVIDER_KEY_SPECS: readonly ProviderKeySpec[] = [
+  ...CLOUD_KEY_SPECS,
+  {
+    provider: 'local',
+    credential: 'local_gateway_key',
+    label: 'Local',
+    description:
+      "The llama-swap gateway key — one key for every local door on the box. Copy it from the " +
+      'gateway.key file in the box\'s backends/_configs folder. The key stays on the computer running ' +
+      "BlockFlow and isn't shown again after you save it.",
+  },
 ] as const
 
 export function providerLabel(provider: KeyProvider): string {

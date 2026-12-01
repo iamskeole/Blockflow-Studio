@@ -5,6 +5,39 @@ moves the plan). Ends with the decision checklist and the queue.
 
 ---
 
+Updated 2026-12-01, even later (**task-004 closed: the owner can now paste the box's gateway key in Settings and the local models light up; task-005 is now current**):
+
+- **Settings → API keys** gains the third row (D-004-a: the Welcome
+  dialog is untouched — it now maps over `CLOUD_KEY_SPECS`, the same two
+  cloud rows; a new onboarding test pins that no Local field appears).
+  The local row reuses the stock `ProviderKeyRow` with an added
+  optional `description`: it points at the box's gateway.key file in the
+  backends/_configs folder (value never printed, in the UI or in the
+  tracker), keeps the "key stays on the computer" privacy sentence, and
+  renders no sign-up link (no referral for a box key). The Check button
+  is the task-001 `POST /api/providers/local/validate-key` through the
+  existing client function: valid (doors counted), rejected, and
+  gateway-down ("Not checked", not "Invalid") are pinned.
+- **Wiring:** `CREDENTIAL_NAMES` + the `useCredentials` record gain
+  `local_gateway_key`; `KeyProvider` gains 'local' (a new
+  `CloudProvider` type narrows the dialog and the specs list);
+  `PROVIDER_KEY_SPECS` = cloud specs + the local spec.
+- **Picker (no code needed):** `modelAvailability`/`ModelSelect` are
+  catalog-driven, so the task-003 fixture rows already behave — pinned
+  both ways (unconfigured: greyed with "Requires a Local API key";
+  configured clone: the three local models selectable in t2i and i2i,
+  cloud models still greyed). The zero-cost estimate (task-003) flows
+  through `useCostEstimate` — pinned with a $0 case, so the chip shows
+  $0 for local generations.
+- **Gates:** tsc clean; ESLint 0 errors (19 pre-existing warnings,
+  unchanged); Vitest 2480/2480 (10 new); production build in a stopped-
+  app window; backend untouched (task-003's gates stand).
+
+**Queue:** `todo/` now holds **task-005** (MCP and the budget for local —
+current task; its trigger fired with this close). Parked on their
+triggers: 006 (WP1 close), 007–010 (WP2), 011–016 (owner triggers).
+
+---
 Updated 2026-12-01, even later (**task-003 closed: the three local image models are in the ledger, probed not guessed; task-004 is now current**):
 
 - **Fact-gathering first** (criterion 1): three GPU windows (13:22 / 13:40 /
@@ -243,8 +276,8 @@ task). Parked on their triggers: 002–006 (each = previous task done),
 
 ## Queue
 
-- **todo/** (oldest = current): task-004 frontend local key + picker
-- **parked/**: task-005 MCP/budget → task-006 live PoC verification (WP1);
+- **todo/** (oldest = current): task-005 MCP and budget for local
+- **parked/**: task-006 live PoC verification (WP1 close);
   task-007 H3 video door → task-008 local video execution → task-009 ledger
   video → task-010 video live close (WP2); task-011 prompt writer, task-012
   TTS, task-013 STT, task-014 Ref2VA/omni, task-015 few-step turbo, task-016

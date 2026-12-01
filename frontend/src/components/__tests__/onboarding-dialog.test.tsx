@@ -58,6 +58,13 @@ afterEach(() => {
 })
 
 describe('OnboardingDialog content', () => {
+  test('collects the cloud keys only — the local gateway key is a Settings-only concern', () => {
+    const { dialog } = setup()
+    expect(within(dialog).getByLabelText(/^kie api key$/i)).toBeInTheDocument()
+    expect(within(dialog).getByLabelText(/^piapi api key$/i)).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText(/^local api key$/i)).not.toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent(/gateway key/i)
+  })
   test('explains BYOK and offers two labelled password inputs', () => {
     const { dialog, kieInput, piapiInput, save, skip } = setup()
 

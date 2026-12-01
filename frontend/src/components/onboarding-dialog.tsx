@@ -4,7 +4,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 
 import { EARLIER_FILES_NOTE, OutputFolderField } from '@/components/settings/output-folder-field'
-import { ProviderSignUpLink, PROVIDER_KEY_SPECS, providerLabel } from '@/components/settings/provider-keys'
+import { CLOUD_KEY_SPECS, ProviderSignUpLink, providerLabel } from '@/components/settings/provider-keys'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -24,6 +24,7 @@ import {
   setCredential,
   setOnboardingCompleted,
   validateProviderKey,
+  type CloudProvider,
   type KeyProvider,
 } from '@/lib/settings/client'
 import { errorMessage, useResource } from '@/lib/resource'
@@ -75,7 +76,7 @@ export function OnboardingDialog({ open, onFinished }: Props) {
   const ids = { kie: useId(), piapi: useId() }
   const folderId = useId()
   const folderHelpId = useId()
-  const [values, setValues] = useState<Record<KeyProvider, string>>({ kie: '', piapi: '' })
+  const [values, setValues] = useState<Record<CloudProvider, string>>({ kie: '', piapi: '' })
   const [phase, setPhase] = useState<Phase>({ kind: 'idle', error: null })
   const [statusText, setStatusText] = useState('')
   const [stored, setStored] = useState<Stored>({ keys: {} })
@@ -92,7 +93,7 @@ export function OnboardingDialog({ open, onFinished }: Props) {
     : ''
   const folder = folderDraft ?? initialFolder
   const folderChanged = folderLoad.kind !== 'loading' && folder.trim() !== '' && folder.trim() !== initialFolder
-  const entered = PROVIDER_KEY_SPECS.filter((s) => values[s.provider].trim())
+  const entered = CLOUD_KEY_SPECS.filter((s) => values[s.provider].trim())
   const canSave = (entered.length > 0 || folderChanged) && busy === null
 
   const finish = async () => {
@@ -185,7 +186,7 @@ export function OnboardingDialog({ open, onFinished }: Props) {
           </DialogHeader>
 
           <div className="grid gap-4">
-            {PROVIDER_KEY_SPECS.map((spec, index) => (
+            {CLOUD_KEY_SPECS.map((spec, index) => (
               <div key={spec.provider} className="grid gap-1.5">
                 <Label htmlFor={ids[spec.provider]}>{spec.label} API key</Label>
                 <Input

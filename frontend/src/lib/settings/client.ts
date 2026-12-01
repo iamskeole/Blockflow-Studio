@@ -13,9 +13,10 @@
 import { mutate } from 'swr'
 import { ASSET_STORAGE_MODES, type AssetStorageMode } from '@/lib/status'
 
-// kie_api_key and piapi_api_key drive generation. openrouter_api_key is
-// optional and only used by the Prompt Writer block.
-export const CREDENTIAL_NAMES = ['kie_api_key', 'piapi_api_key', 'openrouter_api_key'] as const
+// kie_api_key and piapi_api_key drive the cloud generations. local_gateway_key
+// is the box's llama-swap gateway key (one key for every local door).
+// openrouter_api_key is optional and only used by the Prompt Writer block.
+export const CREDENTIAL_NAMES = ['kie_api_key', 'piapi_api_key', 'openrouter_api_key', 'local_gateway_key'] as const
 export type CredentialName = typeof CREDENTIAL_NAMES[number]
 
 export type CredentialStatus = {
@@ -25,7 +26,11 @@ export type CredentialStatus = {
   updated_at: string | null
 }
 
-export type KeyProvider = 'kie' | 'piapi'
+export type KeyProvider = 'kie' | 'piapi' | 'local'
+
+/** The providers the Welcome dialog collects: the cloud keys. The local
+ * gateway key is a Settings-only concern on the box (task-004 D-004-a). */
+export type CloudProvider = 'kie' | 'piapi'
 
 export type KeyCheckResult = {
   /** false when the check itself could not run (provider unreachable, etc.). */

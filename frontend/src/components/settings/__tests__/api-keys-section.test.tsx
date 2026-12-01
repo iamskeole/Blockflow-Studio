@@ -413,10 +413,78 @@ describe('one key status per row', () => {
   })
 })
 
-test('lists Kie, then PiAPI, and nothing of the Prompt Writer or tmpfiles', async () => {
+test('lists Kie, PiAPI, then Local, and nothing of the Prompt Writer or tmpfiles', async () => {
   const { container } = setup()
   await card(/^kie$/i)
   const names = screen.getAllByRole('group').map((r) => document.getElementById(r.getAttribute('aria-labelledby') ?? '')?.textContent)
-  expect(names).toEqual(['Kie', 'PiAPI'])
+  expect(names).toEqual(['Kie', 'PiAPI', 'Local'])
   expect(container.textContent).not.toMatch(/tmpfiles|openrouter|ollama/i)
+})
+
+describe('local row', () => {
+  const LOCAL_KEY = 'gw-LOCAL-0123456789abcd'
+
+  test('no sign-up link; the add form points at the gateway key file', async () => {
+    const { user } = setup()
+    const local = await card(/^local$/i)
+    expect(within(local).queryByRole('link')).not.toBeInTheDocument()
+
+    await user.click(within(local).getByRole('button', { name: /add key for local/i }))
+    const input = within(local).getByLabelText(/^local api key$/i)
+    expect(input).toHaveAttribute('type', 'password')
+    expect(within(local).getByText(/gateway\.key file in the box's backends\/\_configs folder/i)).toBeInTheDocument()
+  })
+
+  test('save the gateway key: stored masked, catalog revalidated, value never rendered', async () => {
+    const { user, container } = setup()
+    const local = await card(/^local$/i)
+
+    await user.click(within(local).getByRole('button', { name: /add key for local/i }))
+    await user.type(within(local).getByLabelText(/^local api key$/i), LOCAL_KEY)
+    await user.click(within(local).getByRole('button', { name: /save key/i }))
+
+    await waitFor(() => expect(within(local).getByText('Key saved')).toBeInTheDocument())
+    expect(backend.keys.get('local_gateway_key')).toBe(LOCAL_KEY)
+    expect(within(local).getByText('••••abcd')).toBeInTheDocument()
+    expect(swrMocks.mutate).toHaveBeenCalledWith('/api/providers/catalog')
+    expect(toastMocks.success).toHaveBeenCalledWith(expect.stringMatching(/local key saved/i))
+    expect(container.innerHTML).not.toContain(LOCAL_KEY)
+  })
+
+  test('check: a valid gateway key reports the doors it opens', async () => {
+    const { user } = setup({ local_gateway_key: LOCAL_KEY })
+    backend.checks.set('local', { ok: true, valid: true, message: 'Gateway key is valid; 3 doors configured.' })
+    const local = await card(/^local$/i)
+
+    await user.click(within(local).getByRole('button', { name: /check local key/i }))
+
+    const status = within(local).getByRole('status')
+    await waitFor(() => expect(status).toHaveTextContent(/valid/i))
+    expect(status).toHaveTextContent(/3 doors configured/i)
+    expect(backend.calls()).toContain('POST /api/providers/local/validate-key')
+  })
+
+  test('check: a rejected key says so', async () => {
+    const { user } = setup({ local_gateway_key: LOCAL_KEY })
+    backend.checks.set('local', { ok: true, valid: false, message: 'The gateway key was rejected.' })
+    const local = await card(/^local$/i)
+
+    await user.click(within(local).getByRole('button', { name: /check local key/i }))
+
+    const status = within(local).getByRole('status')
+    await waitFor(() => expect(status).toHaveTextContent(/invalid/i))
+    expect(status).toHaveTextContent(/gateway key was rejected/i)
+  })
+
+  test('check: a down gateway is "not checked", not an invalid key', async () => {
+    const { user } = setup({ local_gateway_key: LOCAL_KEY })
+    backend.checks.set('local', { ok: false, valid: null, message: 'The gateway at http://127.0.0.1:8081 is not reachable.' })
+    const local = await card(/^local$/i)
+
+    await user.click(within(local).getByRole('button', { name: /check local key/i }))
+
+    const status = within(local).getByRole('status')
+    await waitFor(() => expect(status).toHaveTextContent(/not checked/i))
+    expect(status).toHaveTextContent(/not reachable/i)
+  })
 })

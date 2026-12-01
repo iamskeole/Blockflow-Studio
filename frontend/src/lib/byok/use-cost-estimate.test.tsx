@@ -209,3 +209,19 @@ describe('useCostEstimate', () => {
     expect(result.current.unavailable).toBeNull()
   })
 })
+
+it('a local request estimates at zero (the user\'s own hardware)', async () => {
+  const ZERO = {
+    amount: 0, unit: 'usd', usd_equivalent: 0,
+    basis: 'Free — the model runs on this machine, so there is no provider charge.',
+  }
+  const fetchMock = vi.fn().mockResolvedValue(json({ ok: true, estimate: ZERO }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { result } = renderHook(() => useCostEstimate({
+    provider: 'local', model: 'kokon-h3-image', mode: 'text_to_image',
+    params: { prompt: 'a fox' }, references: [],
+  } as unknown as GenerationRequest, { debounceMs: 10 }))
+  await waitFor(() => expect(result.current.estimate?.amount).toBe(0))
+  expect(result.current.estimate?.usd_equivalent).toBe(0)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})

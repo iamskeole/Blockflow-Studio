@@ -4,8 +4,23 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { CATALOG_BOTH, CATALOG_KIE } from '@/lib/byok/__fixtures__'
 import { modelsForMode } from '@/lib/byok/catalog'
+import type { ProviderCatalog } from '@/lib/byok/types'
 import { ModelSelect } from './model-select'
 import { ProviderSelect } from './provider-select'
+
+/** The same catalog with the local gateway key configured (the fixtures are
+ * generated without one): every local offering flips to available. */
+function withLocalConfigured(catalog: ProviderCatalog): ProviderCatalog {
+  return {
+    ...catalog,
+    providers: { ...catalog.providers, local: { ...catalog.providers.local, configured: true } },
+    models: catalog.models.map((m) =>
+      m.providers.local ? {
+        ...m,
+        providers: { ...m.providers, local: { ...m.providers.local, configured: true, available: true } },
+      } : m),
+  }
+}
 
 async function arrowTo(user: ReturnType<typeof userEvent.setup>, name: string) {
   for (let i = 0; i < 12; i++) {
@@ -137,4 +152,35 @@ describe('ProviderSelect', () => {
     await user.click(piapi)
     expect(onChange).not.toHaveBeenCalled()
   })
+})
+
+describe('ModelSelect, the local provider', () => {
+  it('without the key: the local models are listed but unavailable, with the reason', async () => {
+    const user = userEvent.setup()
+    render(<ModelSelect catalog={CATALOG_BOTH} mode="text_to_image" provider="local" value={null} onChange={vi.fn()} />)
+    await user.click(screen.getByRole('combobox', { name: 'Model' }))
+    const h3 = option('MiniMax H3 Image (local)')
+    expect(h3).toHaveAttribute('aria-disabled', 'true')
+    expect(h3).toHaveTextContent('Requires a Local API key')
+    const cloud = option('Seedream 5 Pro')
+    expect(cloud).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  const LOCAL_NAMES = ['MiniMax H3 Image (local)', 'Qwen-Image 2.1 Turbo (local)', 'FLUX.3 Image Klein (local)']
+
+  it.each(['text_to_image', 'image_to_image'] as const)(
+    'with the key: the local models are selectable in %s; the cloud ones are not',
+    async (mode) => {
+      const configured = withLocalConfigured(CATALOG_BOTH)
+      const user = userEvent.setup()
+      render(<ModelSelect catalog={configured} mode={mode} provider="local" value={null} onChange={vi.fn()} />)
+      await user.click(screen.getByRole('combobox', { name: 'Model' }))
+      for (const name of LOCAL_NAMES) {
+        const local = option(name)
+        expect(local, name).not.toHaveAttribute('aria-disabled')
+        expect(local, name).not.toHaveTextContent('Requires a Local API key')
+      }
+      expect(option('Seedream 5 Pro')).toHaveAttribute('aria-disabled', 'true')
+    },
+  )
 })

@@ -23,6 +23,7 @@ export function ApiKeysSection() {
               status={load.kind === 'ready' ? load.data[spec.credential] : null}
               label={spec.label}
               provider={spec.provider}
+              description={spec.description}
               onStatusChange={update}
             />
           ))}

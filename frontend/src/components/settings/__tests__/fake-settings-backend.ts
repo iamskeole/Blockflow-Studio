@@ -30,7 +30,7 @@ export type FakeBackend = {
 
 export const DEFAULT_FOLDER = '/Users/ana/Library/Application Support/BlockFlow Studio/output'
 
-const NAMES = ['kie_api_key', 'piapi_api_key', 'openrouter_api_key']
+const NAMES = ['kie_api_key', 'piapi_api_key', 'openrouter_api_key', 'local_gateway_key']
 
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
