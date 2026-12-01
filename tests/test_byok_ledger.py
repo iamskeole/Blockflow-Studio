@@ -31,6 +31,14 @@ IMAGE_IDS = {
     "gpt-image-2.6": "GPT Image 2.6",
     "minimax-h3-image": "MiniMax H3 Image",
     "image-upscaler": "Image Upscaler",
+    "kokon-h3-image": "MiniMax H3 Image (local)",
+    "kokon-qwen-image-2.1-turbo": "Qwen-Image 2.1 Turbo (local)",
+    "kokon-flux-image-3-klein": "FLUX.3 Image Klein (local)",
+}
+LOCAL_IDS = {
+    "kokon-h3-image",
+    "kokon-qwen-image-2.1-turbo",
+    "kokon-flux-image-3-klein",
 }
 NSFW_IDS = {
     "wan-3.0",
@@ -40,6 +48,7 @@ NSFW_IDS = {
     "seedream-5-lite",
     "seedream-5.5",
     "minimax-h3-image",
+    *LOCAL_IDS,
 }
 PIAPI_OFFERED = {
     "seedance-2",
@@ -52,7 +61,7 @@ PIAPI_OFFERED = {
     "seedream-5-lite",
     "image-upscaler",
 }
-KIE_OFFERED = set(VIDEO_IDS) | set(IMAGE_IDS) - {"seedream-5-lite"}
+KIE_OFFERED = set(VIDEO_IDS) | set(IMAGE_IDS) - {"seedream-5-lite"} - LOCAL_IDS
 
 
 def test_catalog_has_exactly_the_listed_models_with_names():
@@ -311,7 +320,7 @@ def test_catalog_payload_ignores_unknown_provider_names():
 def test_unverified_entries_are_well_formed():
     assert len(ledger.UNVERIFIED) >= 10
     for item in ledger.UNVERIFIED:
-        assert item.provider in {"kie", "piapi"}
+        assert item.provider in {"kie", "piapi", "local"}
         assert item.field and item.detail
 
 
@@ -397,3 +406,68 @@ def test_mentions_are_in_the_catalog_payload():
         "first_frame": None, "last_frame": None, "documented": True,
     }
     assert seedance["providers"]["kie"]["modes"]["text_to_video"]["mentions"] is None
+
+
+# --- the local image doors (task-003: probed, not documented) ---------------
+
+
+def test_local_models_are_offered_only_on_local():
+    for model_id in sorted(LOCAL_IDS):
+        model = ledger.get_model(model_id)
+        assert model.output == "image"
+        assert model.nsfw is True
+        assert model.offering("local").offered is True
+        assert model.offering("kie").offered is False
+        assert model.offering("kie").reason == "Not offered by Kie"
+        assert model.offering("piapi").offered is False
+        assert model.offering("piapi").reason == "Not offered by PiAPI"
+
+
+def test_local_offerings_offer_both_image_modes_with_the_alias_as_id():
+    for model_id in sorted(LOCAL_IDS):
+        offering = ledger.get_model(model_id).offering("local")
+        assert [m.mode for m in offering.modes if m.supported] == ["text_to_image", "image_to_image"]
+        for spec in offering.modes:
+            assert spec.ids.model == model_id
+            assert spec.ids.task_type is None and spec.ids.version is None
+            assert spec.duration is None and spec.frames is None and spec.settings == ()
+
+
+@pytest.mark.parametrize("model_id, sizes, default", [
+    ("kokon-h3-image", ("1024x1024", "768x1024", "1024x768"), "1024x1024"),
+    ("kokon-qwen-image-2.1-turbo", ("512x512", "1024x1024", "768x1024", "1024x768"), "512x512"),
+    ("kokon-flux-image-3-klein", ("512x512", "1024x1024", "768x1024", "1024x768"), "512x512"),
+])
+def test_local_resolutions_are_the_probed_size_list(model_id, sizes, default):
+    """Every listed size was returned exactly by the door (2026-12-01 windows);
+    the default is the door's boot fallback when a request omits size."""
+    for mode in ("text_to_image", "image_to_image"):
+        spec = ledger.get_mode_spec("local", model_id, mode)
+        assert spec.resolutions.values == sizes
+        assert spec.resolutions.default == default
+        assert spec.aspect_ratios is None
+
+
+@pytest.mark.parametrize("model_id, max_prompt", [
+    ("kokon-h3-image", 4096),
+    ("kokon-qwen-image-2.1-turbo", 8192),
+    ("kokon-flux-image-3-klein", 8192),
+])
+def test_local_prompt_caps(model_id, max_prompt):
+    for mode in ("text_to_image", "image_to_image"):
+        spec = ledger.get_mode_spec("local", model_id, mode)
+        assert spec.prompt.requirement == "required"
+        assert spec.prompt.max_length == max_prompt
+
+
+def test_local_edits_take_one_to_ten_images_in_the_probed_formats():
+    for model_id in sorted(LOCAL_IDS):
+        spec = ledger.get_mode_spec("local", model_id, "image_to_image")
+        limit = spec.media_limit("image")
+        assert limit.max_count == 10
+        assert limit.min_count == 1
+        assert limit.formats == ("png", "jpeg", "jpg", "webp")
+        assert spec.min_total_references == 1
+    t2i = ledger.get_mode_spec("local", "kokon-h3-image", "text_to_image")
+    assert t2i.media == ()
+    assert t2i.min_total_references == 0

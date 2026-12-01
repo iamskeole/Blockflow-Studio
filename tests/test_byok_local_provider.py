@@ -98,11 +98,12 @@ def no_gateway_env(monkeypatch):
 
 
 def test_t2i_build_is_the_upstream_json_form(no_gateway_env):
-    req = adapter(FakeTransport()).build_request(ALIAS, "text_to_image", {"prompt": PROMPT, "size": "256x256"}, [])
+    req = adapter(FakeTransport()).build_request(ALIAS, "text_to_image", {"prompt": PROMPT, "resolution": "256x256"}, [])
     assert (req.provider, req.model_id, req.mode) == ("local", ALIAS, "text_to_image")
     assert req.method == "POST"
     assert req.url == f"{DEFAULT_BASE}/upstream/{ALIAS}/v1/images/generations"
     assert dict(req.headers)["Content-Type"] == "application/json"
+    # The ledger's resolution choice (a "WxH" string) becomes the door's size.
     assert req.body == {"model": ALIAS, "prompt": PROMPT, "n": 1, "size": "256x256"}
     assert req.output_kind == "image"
     # The build is pure: no Authorization header, no secret anywhere.
@@ -110,7 +111,7 @@ def test_t2i_build_is_the_upstream_json_form(no_gateway_env):
     assert KEY not in json.dumps(req.body) and KEY not in str(req.headers)
 
 
-def test_t2i_build_omits_size_when_the_request_has_none(no_gateway_env):
+def test_t2i_build_omits_size_when_no_resolution(no_gateway_env):
     req = adapter(FakeTransport()).build_request(ALIAS, "text_to_image", {"prompt": PROMPT}, [])
     assert "size" not in req.body
     assert req.body == {"model": ALIAS, "prompt": PROMPT, "n": 1}
@@ -162,6 +163,14 @@ def test_i2i_build_inlines_local_references_as_multipart(no_gateway_env, out):
     assert req.body["model"] == ALIAS and req.body["prompt"] == PROMPT
     assert req.body["image"] == [str(ref)]
     assert "Authorization" not in dict(req.headers)
+
+
+def test_i2i_build_sends_the_resolution_as_the_size_field(no_gateway_env, out):
+    ref = _ref_file(out, "ref.png", b"ref-bytes")
+    req = adapter(FakeTransport()).build_request(
+        ALIAS, "image_to_image", {"prompt": PROMPT, "resolution": "768x1024"},
+        [{"kind": "image", "url": str(ref)}])
+    assert req.body["size"] == "768x1024"  # explicit size wins (an unsize edit ignores the reference)
 
 
 def test_i2i_build_accepts_app_output_urls(no_gateway_env, out):

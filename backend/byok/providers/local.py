@@ -18,6 +18,9 @@ The request/response shapes are the D-BF7 live probe (2026-12-01 window):
 - errors: ``401`` bad gateway key; ``404`` unknown door; ``400`` a door-level
   rejection (``{"error": "<message>"}``).
 
+``size`` is the ledger's ``resolution`` choice for the local provider: a
+``"WxH"`` string as the door names it (task-003 probes).
+
 The gateway key is the stored ``local_gateway_key`` credential: it rides only
 in the ``Authorization`` header, never in a body. The model id is the gateway
 alias (D-BF5). ``base`` comes from ``BLOCKFLOW_LOCAL_GATEWAY`` (default
@@ -121,7 +124,8 @@ class LocalAdapter(ProviderAdapter):
 
     @staticmethod
     def _size(params: Mapping[str, Any] | None) -> str | None:
-        size = (params or {}).get("size")
+        # The ledger's resolution choice (a "WxH" string, task-003) is the door's size.
+        size = (params or {}).get("resolution")
         if isinstance(size, str) and size.strip():
             return size.strip()
         return None  # let the door use its own default

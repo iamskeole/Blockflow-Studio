@@ -376,6 +376,15 @@ def _piapi(ctx: _Ctx, req: _Request) -> dict[str, Any]:
     raise _Unpriceable("missing", key=("piapi", ids.task_type or ids.model, "usd_per_image", None, None))
 
 
+def _local_estimate() -> dict[str, Any]:
+    """The local doors run on the user's own machine: there is no provider
+    charge, so every valid local request estimates at exactly zero (task-003)."""
+    return {"amount": 0, "unit": "usd", "usd_equivalent": 0,
+            "basis": "Free — the model runs on this machine, so there is no provider charge.",
+            "source": "", "as_of": None, "confidence": "listed",
+            "price_source": None, "price_updated_at": None}
+
+
 AFTER_RUN = "The actual charge will be shown after the run."
 MESSAGES = {
     "auto_duration": "The length is set to auto, so the cost depends on how long the result is.",
@@ -400,7 +409,11 @@ def _run(ctx: _Ctx, provider: str, model_id: str, mode: str, params: Mapping[str
             raise _Unpriceable()
         settings = params.get("settings") or {}
         spec = ledger.get_mode_spec(provider, model_id, mode, settings if isinstance(settings, Mapping) else {})
-        if spec is None or not spec.supported or spec.ids is None or provider not in ("kie", "piapi"):
+        if spec is None or not spec.supported or spec.ids is None:
+            raise _Unpriceable()
+        if provider == "local":
+            return _local_estimate()
+        if provider not in ("kie", "piapi"):
             raise _Unpriceable()
         if ctx.video_lengths is not None:  # after validation: for the price only
             refs = [replace(r, duration_s=s) if r.kind == "video" else r

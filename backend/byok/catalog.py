@@ -491,6 +491,31 @@ def _absent(provider: str) -> ProviderOffering:
     return ProviderOffering(provider=provider, offered=False, reason=reason)
 
 
+def _local_image(alias: str, *, sizes: tuple[str, ...], default_size: str, max_prompt: int,
+                 max_refs: int) -> ProviderOffering:
+    """A box stable-diffusion.cpp image door (task-003, probed 2026-12-01 —
+    not documented). Sizes are the door's own ``"WxH"`` names: every value in
+    ``sizes`` was returned exactly by the door, ``default_size`` is the door's
+    boot fallback when a request omits ``size``. The door accepts more than
+    this list (see UNVERIFIED); the picker lists only what was verified. The
+    edit's images are a separate multipart field, not a prompt mention (the
+    PLAIN fallback mention is what ``_with_mentions`` applies)."""
+    resolutions = ChoiceSpec(sizes, default_size)
+    image = MediaLimit("image", max_refs, min_count=1, formats=("png", "jpeg", "jpg", "webp"))
+    prompt = PromptSpec("required", max_prompt)
+    return ProviderOffering(
+        provider="local",
+        offered=True,
+        modes=(
+            ModeSpec(mode="text_to_image", supported=True, ids=ProviderModelId(alias),
+                     prompt=prompt, resolutions=resolutions),
+            ModeSpec(mode="image_to_image", supported=True, ids=ProviderModelId(alias),
+                     prompt=prompt, resolutions=resolutions, media=(image,),
+                     min_total_references=1),
+        ),
+    )
+
+
 _SD_IMG_FORMATS = ("jpeg", "jpg", "png", "webp", "bmp", "tiff", "gif")
 
 CATALOG: tuple[ModelEntry, ...] = (
@@ -527,7 +552,27 @@ CATALOG: tuple[ModelEntry, ...] = (
     ModelEntry("seedream-5-lite", "Seedream 5 Lite", "image", True, (_absent("kie"), _piapi_seedream("lite"), _absent("local"))),
     ModelEntry("seedream-5.5", "Seedream 5.5", "image", True, (_kie_seedream("5-5"), _absent("piapi"), _absent("local"))),
     ModelEntry("gpt-image-2.6", "GPT Image 2.6", "image", False, (_kie_gpt_image(), _absent("piapi"), _absent("local"))),
-    ModelEntry("minimax-h3-image", "MiniMax H3 Image", "image", True, (_kie_minimax_h3(), _absent("piapi"), _absent("local"))),
+    ModelEntry("minimax-h3-image", "MiniMax H3 Image", "image", True, (_kie_minimax_h3(), _absent("piapi"), _absent("local")),
+               description="The Kie cloud model. The box's own door is a different entry: kokon-h3-image (local)."),
+    ModelEntry("kokon-h3-image", "MiniMax H3 Image (local)", "image", True,
+               (_absent("kie"), _absent("piapi"),
+                _local_image("kokon-h3-image", sizes=("1024x1024", "768x1024", "1024x768"),
+                             default_size="1024x1024", max_prompt=4096, max_refs=10)),
+               description="MiniMax H3 Image on the box's local door — different provider and run from Kie's "
+                           "MiniMax H3 Image cloud model above. Generated on this machine; it costs nothing "
+                           "and never leaves the box."),
+    ModelEntry("kokon-qwen-image-2.1-turbo", "Qwen-Image 2.1 Turbo (local)", "image", True,
+               (_absent("kie"), _absent("piapi"),
+                _local_image("kokon-qwen-image-2.1-turbo", sizes=("512x512", "1024x1024", "768x1024", "1024x768"),
+                             default_size="512x512", max_prompt=8192, max_refs=10)),
+               description="Qwen-Image 2.1 Turbo on the box's local door (the fast 8-step flavor). Generated on "
+                           "this machine; it costs nothing and never leaves the box."),
+    ModelEntry("kokon-flux-image-3-klein", "FLUX.3 Image Klein (local)", "image", True,
+               (_absent("kie"), _absent("piapi"),
+                _local_image("kokon-flux-image-3-klein", sizes=("512x512", "1024x1024", "768x1024", "1024x768"),
+                             default_size="512x512", max_prompt=8192, max_refs=10)),
+               description="FLUX.3 Image Klein (BFL) on the box's local door. Generated on this machine; it "
+                           "costs nothing and never leaves the box."),
     ModelEntry("image-upscaler", "Image Upscaler", "image", False, (_upscaler("kie"), _upscaler("piapi"), _absent("local")),
                description="Kie and PiAPI run different upscaler models."),
 )
@@ -600,6 +645,8 @@ UNSUPPORTED_FEATURES: tuple[dict[str, str], ...] = (
     {"id": "kling_elements_keyframes", "label": "Kling elements[] and middle keyframes"},
     {"id": "kling_multi_shots", "label": "Kling multi-shot prompts"},
     {"id": "minimax_custom_size", "label": "MiniMax H3 Image custom width / height"},
+    {"id": "local_n_gt_1", "label": "Multiple images per local request (the doors accept n>1; the app runs one "
+                                    "image per job)"},
     {"id": "piapi_seedream_batch", "label": "Seedream sequential (batch) image generation"},
     {"id": "webhooks", "label": "Webhooks and callbacks (status is polled)"},
     {"id": "remote_cancel", "label": "Cancelling a job at the provider"},
@@ -722,4 +769,39 @@ UNVERIFIED: tuple[Unverified, ...] = (
     Unverified("piapi", "*", "error codes",
                "No HTTP or body error-code table is documented except error.code 10003 (unknown fields) and "
                "the upload 403 (plan). Errors are classified by HTTP status and message keywords."),
+    Unverified("local", "kokon-h3-image, kokon-qwen-image-2.1-turbo, kokon-flux-image-3-klein", "size",
+               "Probed 2026-12-01: the doors accept any 'WxH' string and round it to their own bucket — h3 "
+               "and qwen-turbo up to a multiple of 32 (1234x1234 became 1248x1248, 320x240 became 320x256) and "
+               "klein to the nearest multiple of 16 (1234x1234 became 1232x1232). The picker lists only the "
+               "sizes the door returned exactly."),
+    Unverified("local", "kokon-h3-image, kokon-qwen-image-2.1-turbo, kokon-flux-image-3-klein", "prompt",
+               "No rejection observed at 16,384 characters, so the ledger's max_length sits below that floor; "
+               "the encoder's context cap above it is unknown and not observable from the response. The "
+               "encoders scale very differently: 16,384 characters took ~163 s for a 256^2 image on h3, 4 s on "
+               "qwen-turbo and 22 s on klein."),
+    Unverified("local", "kokon-h3-image, kokon-qwen-image-2.1-turbo", "max reference images",
+               "Both doors accepted 11 references — over the makers' 10 — without an error (h3 took ~166 s "
+               "for them). The real cap is VRAM-bound, not contractual; the ledger keeps the makers' 10."),
+    Unverified("local", "kokon-flux-image-3-klein", "max reference images",
+               "11 references crash the engine with a 500 ('diffusion compute failed' — no clean validation "
+               "error); 10 succeed (~78 s). Cap is 10."),
+    Unverified("local", "kokon-h3-image, kokon-qwen-image-2.1-turbo, kokon-flux-image-3-klein",
+               "image_to_image size",
+               "An edit without an explicit size does not follow the reference's dimensions on this "
+               "stable-diffusion.cpp build (52491bd): a 320x240 reference came back as the door's boot "
+               "fallback (h3 1024x1024; qwen-turbo and klein 512x512), contradicting the H3 yaml and the "
+               "klein/qwen boot-script comments. The ledger always sends an explicit size for edits."),
+    Unverified("local", "kokon-h3-image, kokon-qwen-image-2.1-turbo, kokon-flux-image-3-klein",
+               "reference formats",
+               "png, jpeg and webp references all decoded (200), but a text file wearing a .png name was "
+               "accepted too — the doors do not sniff content, so format validation is the app's, via the "
+               "ledger's formats."),
+    Unverified("local", "kokon-h3-image, kokon-qwen-image-2.1-turbo, kokon-flux-image-3-klein", "nsfw",
+               "Flagged nsfw-capable: no content filter was observed (a mild suggestive prompt returned 200 on "
+               "all three open-weight doors) and the H3 maker card says nsfw-capable. Explicit content was "
+               "not probed."),
+    Unverified("local", "kokon-h3-image, kokon-qwen-image-2.1-turbo, kokon-flux-image-3-klein", "prompt mention syntax",
+               "The doors take the edit's images as a separate multipart field (image[]), not inside the "
+               "prompt: there is no documented way to reference them from the prompt text, so the plain "
+               "Image{n} fallback is used."),
 )

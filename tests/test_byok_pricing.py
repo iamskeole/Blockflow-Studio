@@ -355,3 +355,23 @@ def test_estimate_route_rejects_bad_json(client):
 def test_estimate_route_with_missing_fields_is_null(client):
     body = client.post("/api/generation/estimate", json={"params": {}}).json()
     assert body["estimate"] is None and body["unavailable"]["code"] == "not_priceable_request"
+
+
+# --- the local provider: free ------------------------------------------------
+
+
+@pytest.mark.parametrize("model_id", ["kokon-h3-image", "kokon-qwen-image-2.1-turbo", "kokon-flux-image-3-klein"])
+@pytest.mark.parametrize("mode,refs", [
+    ("text_to_image", []),
+    ("image_to_image", [{"kind": "image", "url": "https://example.test/a.png", "width": 1024, "height": 1024}]),
+])
+def test_local_estimate_is_zero_for_every_valid_request(model_id, mode, refs):
+    """The doors are the user's own hardware: no provider charge, so every
+    valid local request estimates at exactly zero (task-003)."""
+    est, unavailable = pricing.explain_cost("local", model_id, mode,
+                                            {"prompt": "a lighthouse", "resolution": "1024x1024"}, refs)
+    assert unavailable is None
+    assert est["amount"] == 0 and est["unit"] == "usd" and est["usd_equivalent"] == 0
+    assert "no provider charge" in est["basis"]
+    assert pricing.estimate_cost("local", model_id, mode,
+                                 {"prompt": "a lighthouse", "resolution": "1024x1024"}, refs) == est

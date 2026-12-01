@@ -489,3 +489,53 @@ def test_issues_carry_actionable_messages():
     issue = only(issues, "too_many_references")
     assert issue.severity == "error"
     assert "Seedance 2 on Kie" in issue.message and "remove 1" in issue.message
+
+
+# --- the local image doors (task-003: probed limits) -------------------------
+
+LOCAL_MODELS = ["kokon-h3-image", "kokon-qwen-image-2.1-turbo", "kokon-flux-image-3-klein"]
+
+
+@pytest.mark.parametrize("model_id", LOCAL_MODELS)
+def test_local_resolution_is_a_choice_of_probed_sizes(model_id):
+    from backend.byok import ledger
+    sizes = ledger.get_mode_spec("local", model_id, "text_to_image").resolutions.values
+    assert codes(validate_request("local", model_id, "text_to_image", {**P, "resolution": sizes[0]}, [])) == []
+    assert codes(validate_request("local", model_id, "text_to_image", P, [])) == []  # default ok
+    issue = only(validate_request("local", model_id, "text_to_image", {**P, "resolution": "1234x1234"}, []),
+                 "invalid_resolution")
+    assert issue.limit == list(sizes)
+    # the door's i2i takes the same explicit size
+    assert codes(validate_request("local", model_id, "image_to_image", {**P, "resolution": sizes[-1]},
+                                  [img()])) == []
+
+
+@pytest.mark.parametrize("model_id, cap", [("kokon-h3-image", 4096), ("kokon-qwen-image-2.1-turbo", 8192),
+                                           ("kokon-flux-image-3-klein", 8192)])
+def test_local_prompt_length_cap(model_id, cap):
+    assert codes(validate_request("local", model_id, "text_to_image", {"prompt": "x" * cap}, [])) == []
+    only(validate_request("local", model_id, "text_to_image", {"prompt": "x" * (cap + 1)}, []), "prompt_too_long")
+
+
+@pytest.mark.parametrize("model_id", LOCAL_MODELS)
+def test_local_edit_reference_limits(model_id):
+    assert only(validate_request("local", model_id, "image_to_image", P, []), "too_few_references")
+    eleven = [img(f"https://x.test/a{i}.png") for i in range(11)]
+    issue = only(validate_request("local", model_id, "image_to_image", P, eleven), "too_many_references")
+    assert issue.limit == 10
+    assert codes(validate_request("local", model_id, "image_to_image", P, eleven[:10])) == []
+
+
+@pytest.mark.parametrize("model_id", LOCAL_MODELS)
+def test_local_reference_formats(model_id):
+    for ext in ("png", "jpg", "jpeg", "webp"):
+        assert codes(validate_request("local", model_id, "image_to_image", P,
+                                      [img(f"https://x.test/a.{ext}")])) == []
+    issue = only(validate_request("local", model_id, "image_to_image", P, [img("https://x.test/a.gif")]),
+                 "invalid_format")
+    assert issue.limit == ["png", "jpeg", "jpg", "webp"]
+
+
+def test_local_t2i_rejects_references_like_the_cloud_t2i_do():
+    for model_id in LOCAL_MODELS:
+        assert codes(validate_request("local", model_id, "text_to_image", P, [img()])) == ["media_kind_not_accepted"]

@@ -321,10 +321,40 @@ def test_piapi_request(model, mode, params, refs, body):
     assert "x-api-key" not in {k.lower() for k in req.header_dict}
 
 
-def test_every_supported_provider_model_mode_has_a_request_case():
+def _local_cases_covered(tmp_path, monkeypatch):
+    """The (model, mode) pairs the local adapter builds, straight from the
+    ledger (task-003). Edits need a real file inside the output folder, so a
+    scratch folder is pinned for the duration of the call."""
+    from backend import output_folder
+    from backend.byok import ledger
+
+    monkeypatch.delenv("BLOCKFLOW_LOCAL_GATEWAY", raising=False)
+    root = tmp_path / "output"
+    (root / "byok").mkdir(parents=True)
+    monkeypatch.setattr(output_folder, "_state", output_folder.pinned_state(root))
+    png = root / "byok" / "ref.png"
+    png.write_bytes(b"png-bytes")
+    covered = set()
+    for model in ledger.CATALOG:
+        offering = model.offering("local")
+        if offering is None or not offering.offered:
+            continue
+        for spec in offering.modes:
+            if not spec.supported:
+                continue
+            kind = "generations" if spec.mode == "text_to_image" else "edits"
+            refs = [] if spec.mode == "text_to_image" else [Reference("image", str(png), "reference")]
+            req = build("local", model.id, spec.mode, {"prompt": PROMPT, "resolution": spec.resolutions.default}, refs)
+            assert req.url == f"http://127.0.0.1:8081/upstream/{model.id}/v1/images/{kind}"
+            covered.add((model.id, spec.mode))
+    return covered
+
+
+def test_every_supported_provider_model_mode_has_a_request_case(tmp_path, monkeypatch):
     from backend.byok.catalog import CATALOG
 
     covered = {("kie", c[0], c[1]) for c in KIE_CASES} | {("piapi", c[0], c[1]) for c in PIAPI_CASES}
+    covered |= {("local", model_id, mode) for model_id, mode in _local_cases_covered(tmp_path, monkeypatch)}
     expected = {(o.provider, m.id, s.mode) for m in CATALOG for o in m.offerings for s in o.modes if s.supported}
     assert expected - covered == set()
 
