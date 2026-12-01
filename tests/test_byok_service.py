@@ -8,11 +8,14 @@ subclasses keep the real, pure ``build_request``) or at the HTTP transport
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import logging
 import sys
+import tempfile
 import threading
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,6 +34,7 @@ from backend.byok import service  # noqa: E402
 from backend.byok.errors import ERROR_KINDS, ErrorInfo, ProviderError  # noqa: E402
 from backend.byok.http import HttpResponse, RetryPolicy  # noqa: E402
 from backend.byok.providers import ADAPTERS, Output, PollResult, SubmitResult, get_adapter  # noqa: E402
+from backend.byok.providers.base import Cost  # noqa: E402
 
 KIE_KEY = "kie-SECRET-0123456789abcdef"
 PI_KEY = "piapi-SECRET-fedcba9876543210"
@@ -970,6 +974,30 @@ def test_resume_without_key_fails_with_auth(env):
     assert "remote-99" in final["error"]["message"]
 
 
+def test_resume_of_a_local_job_after_a_restart_fails_with_the_lost_message(env):
+    """A restart loses the local adapter's process-local registry (D-001-c),
+so a stored local job cannot be re-attached: it fails with the lost message
+and is never resubmitted (a fresh adapter instance models the fresh
+process; it makes no network call at all)."""
+    settings_store.set_credential("local_gateway_key", LOCAL_KEY)
+    store = env.store
+    job = store.create_job(source="pipeline", provider="local", model=LOCAL_ALIAS,
+                           mode="text_to_image", request={"params": {"prompt": "a circle"}})
+    store.update_job(job["job_id"], status="RUNNING", remote_job_id="0" * 32)
+    transport = FakeTransport()  # nothing queued: any call would be a resubmit
+    env.use_transport("local", transport)
+
+    summary = service.resume_pending()
+
+    assert summary["resumed"] == [job["job_id"]]
+    assert summary["failed"] == []
+    final = service.wait_for_job(job["job_id"], timeout=WAIT)
+    assert final["status"] == "FAILED"
+    assert final["error"]["kind"] == "unsupported"
+    assert "The local generation was lost when BlockFlow restarted; run it again." in final["error"]["message"]
+    assert transport.calls == []  # never resubmitted, never polled over the network
+
+
 # ================================================================== secrets
 
 
@@ -1499,3 +1527,211 @@ def test_kie_upload_refusal_leads_with_the_reason_without_a_storage_hint(env):
     assert final["error"]["kind"] == "validation"
     assert final["error"]["message"] == ("Kie: File exceeds the upload limit. Adjust the settings or references, "
                                          "then run again.")
+
+
+# ================================================================== local outputs: copied, not downloaded
+#
+# The ledger has no local models yet (task-003), so a local job cannot go
+# through submit_generation's validation. These tests drive the worker and the
+# output path directly — the surface this task owns.
+
+LOCAL_KEY = "gw-LOCAL-SECRET-999999999999"
+LOCAL_ALIAS = "kokon-flux-image-3-klein"
+_PNG = b"\x89PNG\r\n\x1a\n" + b"fake-png"
+
+
+def _local_plan(prompt="a small red circle on a white tile"):
+    return service._Plan("local", LOCAL_ALIAS, "text_to_image", {"prompt": prompt},
+                         [], [], "pipeline", None, [])
+
+
+def _start_local(env, plan):
+    """A stored local job whose worker runs ``_run_new`` directly."""
+    job = env.store.create_job(source="pipeline", provider="local", model=plan.model,
+                               mode=plan.mode, request=plan.request_record())
+    service._dispatch(job["job_id"], lambda: service._run_new(job["job_id"], plan))
+    return job
+
+
+def _b64_transport(payload=_PNG):
+    return FakeTransport({"created": 1, "data": [{"b64_json": base64.b64encode(payload).decode(),
+                                                  "generation_info": "ok"}], "output_format": "png"})
+
+
+def _ledger_allows_local(env):
+    """Local models enter the ledger in task-003; until then the worker's
+    ``ledger.get_model`` call (it only reads the expected output kind) is
+    stubbed for the local alias."""
+    import types
+
+    real = service.ledger.get_model
+
+    def get_model(model_id):
+        try:
+            return real(model_id)
+        except KeyError:
+            return types.SimpleNamespace(output="image")
+
+    env.monkeypatch.setattr(service.ledger, "get_model", get_model)
+
+
+def test_local_b64_output_is_copied_into_the_output_folder(env):
+    _ledger_allows_local(env)
+    settings_store.set_credential("local_gateway_key", LOCAL_KEY)
+    env.use_transport("local", _b64_transport())
+    job = _start_local(env, _local_plan())
+    final = finish(job)
+    assert final["status"] == "COMPLETED", final
+    assert final["remote_job_id"]
+    [out] = final["outputs"]
+    assert out["kind"] == "image"
+    assert out["local_url"] == f"/outputs/byok/{job['job_id']}_1.png"  # the stable name, as for downloads
+    saved = env.out / "byok" / f"{job['job_id']}_1.png"
+    assert saved.read_bytes() == _PNG
+    # The door's decoded temp file was consumed: it no longer exists.
+    assert not Path(out["url"]).exists()
+    assert final["cost"] == {"amount": 0.0, "unit": "local", "usd_equivalent": None}
+    assert final["message"] == "Done"
+
+
+def test_local_download_copies_a_file_from_an_output_folder(env):
+    src = env.out / "src.png"
+    src.write_bytes(b"SRC")
+    path = service._download(str(src), "image", "job-1_1")
+    assert path == env.out / "byok" / "job-1_1.png"
+    assert path.read_bytes() == b"SRC"
+    assert src.is_file()  # a file in the output folder is the user's: never removed
+    via_url = service._download("/outputs/src.png", "image", "job-1_2")
+    assert via_url == env.out / "byok" / "job-1_2.png"
+    assert via_url.read_bytes() == b"SRC"
+    assert src.is_file()
+
+
+def test_local_download_refuses_paths_it_cannot_verify(env, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    env.monkeypatch.setattr(tempfile, "gettempdir", lambda: str(elsewhere))
+    outside = tmp_path / "outside" / "secret.png"
+    outside.parent.mkdir()
+    outside.write_bytes(b"SECRET")
+    in_tmp = elsewhere / "ok.png"
+    in_tmp.write_bytes(b"TMP")
+    with pytest.raises(OSError):
+        service._download(str(outside), "image", "j1")  # a real file, but outside every allowed root
+    with pytest.raises(OSError):
+        service._download("relative/escape.png", "image", "j2")  # relative: no safe base
+    with pytest.raises(OSError):
+        service._download(str(tmp_path / "missing.png"), "image", "j3")  # not a file
+    with pytest.raises(OSError):
+        service._download("/outputs/../../etc/passwd", "image", "j4")  # traversal through the app URL form
+    assert not list((env.out / "byok").glob("*"))  # nothing was written
+    path = service._download(str(in_tmp), "image", "j5")  # the temp folder is an allowed root
+    assert path.read_bytes() == b"TMP"
+    assert not in_tmp.exists()  # a temp-owned source is consumed by the copy
+
+
+def test_local_download_honours_the_size_cap(env, tmp_path):
+    env.monkeypatch.setattr(service, "DOWNLOAD_MAX_BYTES", 4)
+    elsewhere = tmp_path / "temp"
+    elsewhere.mkdir()
+    env.monkeypatch.setattr(tempfile, "gettempdir", lambda: str(elsewhere))
+    big = elsewhere / "big.png"
+    big.write_bytes(b"0123456789")
+    with pytest.raises(OSError):
+        service._download(str(big), "image", "j9")
+    assert not list((env.out / "byok").glob("*"))  # the part file is cleaned up
+
+
+def test_local_missing_source_completes_with_the_failure_message(env):
+    """A local file that vanished before the copy follows the existing
+download-failure semantics: the entry is kept, the failure is counted, and the
+job still completes with the warning."""
+    ghost = Path(tempfile.gettempdir()) / f"blockflow-ghost-{uuid.uuid4().hex}.png"
+    job = env.store.create_job(source="pipeline", provider="local", model=LOCAL_ALIAS,
+                               mode="text_to_image")
+    env.store.update_job(job["job_id"], status="RUNNING", remote_job_id="local-1")
+    result = PollResult("COMPLETED", "done", 1.0, (Output("image", str(ghost)),), None, None,
+                        Cost(0, "local"))
+    try:
+        service._complete(env.store, job["job_id"], "local", result, "image", LOCAL_KEY, "local-1")
+    finally:
+        service._clear_phase(job["job_id"])  # called directly, not through _dispatch's cleanup
+    final = env.store.get_job(job["job_id"])
+    assert final["status"] == "COMPLETED"
+    assert final["outputs"] == [{"kind": "image", "url": str(ghost)}]
+    assert "could not be saved" in final["message"].lower()
+    assert not list((env.out / "byok").glob("*"))
+
+
+def test_local_cancel_between_submit_return_and_completed_update_discards_the_file(env):
+    """D-BF4: a cancel is only seen when the synchronous door call returns;
+the finished result is then discarded, and the message says what actually
+happened (D-002-d)."""
+    settings_store.set_credential("local_gateway_key", LOCAL_KEY)
+    _ledger_allows_local(env)
+    out_dir = Path(tempfile.mkdtemp(prefix="blockflow-local-test-"))
+    src = out_dir / "img-0.png"
+    src.write_bytes(b"PNGDATA")
+    script = env.scripts.setdefault("local", Script())
+    script.submit = SubmitResult("local-remote-1", initial=PollResult(
+        "COMPLETED", "done", 1.0, (Output("image", str(src)),), None, None, Cost(0, "local")))
+    script.on_submit = lambda request: _cancel_latest(env)
+    job = _start_local(env, _local_plan())
+    final = finish(job)
+    assert final["status"] == "CANCELLED"
+    assert final["remote_job_id"] == "local-remote-1"
+    assert final["message"] == ("Cancelled. Local inference had already finished; BlockFlow did not keep "
+                                "the result.")
+    assert len(script.submits) == 1  # the door call happened exactly once
+    assert script.poll_calls == []  # never polled, never resubmitted
+    assert env.downloads.calls == []  # nothing was downloaded
+    assert not list((env.out / "byok").glob("*"))  # no output was kept
+    assert not src.exists()  # the discarded temp file was cleaned up
+
+
+def test_local_cancel_before_the_door_call_says_nothing_ran(env):
+    """A cancel that lands while the job is still queued (before the door
+call) says so in local terms (D-002-d)."""
+    settings_store.set_credential("local_gateway_key", LOCAL_KEY)
+    script = env.scripts.setdefault("local", Script())
+    job = env.store.create_job(source="pipeline", provider="local", model=LOCAL_ALIAS,
+                               mode="text_to_image", request=_local_plan().request_record())
+    env.store.request_cancel(job["job_id"])  # cancelled while still QUEUED
+    service._dispatch(job["job_id"], lambda: service._run_new(job["job_id"], _local_plan()))
+    final = service.wait_for_job(job["job_id"], timeout=WAIT)
+    assert final["status"] == "CANCELLED"
+    assert final["message"] == "Cancelled. The request was not sent to the local stack, so nothing ran."
+    assert script.submits == []  # the door call never happened
+
+
+def test_local_cancel_while_saving_the_result_discards_the_file(env):
+    """The cancel lands after the post-submit update, before the first
+    cancel check of the save: the finished result is discarded, and the
+    message says the inference had already finished (D-002-d)."""
+    settings_store.set_credential("local_gateway_key", LOCAL_KEY)
+    _ledger_allows_local(env)
+    out_dir = Path(tempfile.mkdtemp(prefix="blockflow-local-test-"))
+    src = out_dir / "img-0.png"
+    src.write_bytes(b"PNGDATA")
+    script = env.scripts.setdefault("local", Script())
+    script.submit = SubmitResult("local-remote-2", initial=PollResult(
+        "COMPLETED", "done", 1.0, (Output("image", str(src)),), None, None, Cost(0, "local")))
+    real_update = job_store.JobStore.update_job
+
+    def cancel_after_the_post_submit_update(self, job_id, /, **fields):
+        result = real_update(self, job_id, **fields)
+        if fields.get("remote_status") == "submitted":  # this job's post-submit update
+            self.request_cancel(job_id)
+        return result
+
+    env.monkeypatch.setattr(job_store.JobStore, "update_job", cancel_after_the_post_submit_update)
+    job = _start_local(env, _local_plan())
+    final = finish(job)
+    assert final["status"] == "CANCELLED"
+    assert final["remote_job_id"] == "local-remote-2"
+    assert final["message"] == ("Cancelled. Local inference had already finished; BlockFlow did not keep "
+                                "the result.")
+    assert final["cost"] == {"amount": 0.0, "unit": "local", "usd_equivalent": None}
+    assert not list((env.out / "byok").glob("*"))
+    assert not src.exists()
+

@@ -104,3 +104,65 @@ def test_prepare_references_keeps_order_count_metadata_and_does_not_mutate(tmp_p
     assert [r.url for r in out] == ["https://cdn.test/1.png", "https://kie.test/v.mp3", "https://cdn.test/2.png"]
     assert out[1].kind == "audio" and out[1].duration_s == 6.0 and out[0].role == "first_frame"
     assert refs[1].url == str(f)
+
+
+# ================================================================== local: references stay on disk
+
+
+def test_local_reference_passes_through_as_a_local_path(tmp_path):
+    f = tmp_path / "a.png"
+    f.write_bytes(b"x")
+    up, fb = Recorder(), Recorder()
+    url = prepare_reference(Reference("image", str(f)), "local", KEY, uploader=up, fallback_uploader=fb)
+    assert url == str(f)
+    assert up.calls == [] and fb.calls == []
+
+
+def test_local_outputs_url_resolves_to_the_file_and_stays_local(tmp_path):
+    f = tmp_path / "byok" / "ref.png"
+    f.parent.mkdir()
+    f.write_bytes(b"x")
+    up, fb = Recorder(), Recorder()
+    url = prepare_reference(Reference("image", "/outputs/byok/ref.png"), "local", KEY, uploader=up,
+                            fallback_uploader=fb,
+                            resolve_local=lambda u: tmp_path / u.split("/outputs/", 1)[1])
+    assert url == str(f)
+    assert up.calls == [] and fb.calls == []
+
+
+@pytest.mark.parametrize("url, what", [("https://cdn.test/a.png", "a remote URL"),
+                                       ("http://cdn.test/a.png", "a remote URL"),
+                                       ("asset://asset-2026-x", "a provider asset")])
+def test_local_rejects_non_file_references(tmp_path, url, what):
+    f = tmp_path / "a.png"
+    f.write_bytes(b"x")
+    up, fb = Recorder(), Recorder()
+    with pytest.raises(ProviderError) as exc:
+        prepare_reference(Reference("image", url), "local", KEY, uploader=up, fallback_uploader=fb)
+    assert exc.value.kind == "validation"
+    assert what in exc.value.message
+    assert up.calls == [] and fb.calls == []
+
+
+def test_local_missing_file_is_a_validation_error(tmp_path):
+    up, fb = Recorder(), Recorder()
+    with pytest.raises(ProviderError) as exc:
+        prepare_reference(Reference("image", str(tmp_path / "nope.png")), "local", KEY, uploader=up,
+                          fallback_uploader=fb)
+    assert exc.value.kind == "validation" and "nope.png" in exc.value.message
+    assert up.calls == [] and fb.calls == []
+
+
+def test_prepare_references_for_local_keeps_files_local_and_does_not_mutate(tmp_path):
+    a = tmp_path / "a.png"
+    b = tmp_path / "b.png"
+    a.write_bytes(b"a")
+    b.write_bytes(b"b")
+    refs = [Reference("image", str(a), "first_frame"), Reference("image", str(b), "last_frame")]
+    up, fb = Recorder("https://kie.test/x.png"), Recorder()
+    out = prepare_references(refs, "local", KEY, uploader=up, fallback_uploader=fb)
+    assert [r.url for r in out] == [str(a), str(b)]
+    assert out[0].role == "first_frame" and out[1].role == "last_frame"
+    assert up.calls == [] and fb.calls == []
+    assert [r.url for r in refs] == [str(a), str(b)]  # inputs untouched
+

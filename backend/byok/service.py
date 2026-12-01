@@ -24,6 +24,7 @@ import logging
 import math
 import os
 import re
+import tempfile
 import threading
 import time
 import traceback
@@ -36,7 +37,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-from backend import asset_uploads, job_store, mcp_budget, media_meta
+from backend import asset_uploads, job_store, mcp_budget, media_meta, output_folder
 from backend.byok import ledger, media, pricing, references
 from backend.byok.errors import ProviderError, kinds_where, redact, with_hint
 from backend.byok.http import USER_AGENT, stop_retrying_when
@@ -706,23 +707,32 @@ def _annotate_cancelled(store: job_store.JobStore, job_id: str, message: str,
 
 
 def _cancel_before_submit(store: job_store.JobStore, job_id: str, provider: str) -> None:
-    _annotate_cancelled(store, job_id, f"Cancelled. The request was not sent to {_pname(provider)}, so nothing "
-                                       "was billed.")
+    if provider == "local":  # D-002-d: a local door never bills, so "nothing ran" is the truth
+        message = "Cancelled. The request was not sent to the local stack, so nothing ran."
+    else:
+        message = f"Cancelled. The request was not sent to {_pname(provider)}, so nothing was billed."
+    _annotate_cancelled(store, job_id, message)
 
 
 def _cancel_after_submit(store: job_store.JobStore, job_id: str, provider: str, remote_job_id: str) -> None:
     p = _pname(provider)
-    _annotate_cancelled(store, job_id,
-                        f"Cancelled. {p} may still finish task {remote_job_id} and bill it: {p} offers no "
-                        "cancel for this model. BlockFlow will not download the result.", remote_job_id)
+    if provider == "local":  # D-002-d: a synchronous door call that returned has finished
+        message = "Cancelled. Local inference had already finished; BlockFlow did not keep the result."
+    else:
+        message = (f"Cancelled. {p} may still finish task {remote_job_id} and bill it: {p} offers no "
+                   "cancel for this model. BlockFlow will not download the result.")
+    _annotate_cancelled(store, job_id, message, remote_job_id)
 
 
 def _cancel_after_finish(store: job_store.JobStore, job_id: str, provider: str, remote_job_id: str,
                          cost: dict[str, Any] | None) -> None:
     p = _pname(provider)
-    _annotate_cancelled(store, job_id,
-                        f"Cancelled. {p} had already finished task {remote_job_id} and may have charged for it; "
-                        "BlockFlow did not keep the result.", remote_job_id, cost)
+    if provider == "local":  # D-002-d: for a synchronous door, finished is finished
+        message = "Cancelled. Local inference had already finished; BlockFlow did not keep the result."
+    else:
+        message = (f"Cancelled. {p} had already finished task {remote_job_id} and may have charged for it; "
+                   "BlockFlow did not keep the result.")
+    _annotate_cancelled(store, job_id, message, remote_job_id, cost)
 
 
 def _update(store: job_store.JobStore, job_id: str, **fields: Any) -> dict[str, Any]:
@@ -833,6 +843,7 @@ def _run_new(job_id: str, plan: _Plan) -> None:
             _update(store, job_id, remote_job_id=remote_job_id, remote_status="submitted",
                     message=f"Waiting for {_pname(plan.provider)}")
         except _Stop:
+            _remove_files(job_id, _discarded_sources(result))
             _cancel_after_submit(store, job_id, plan.provider, remote_job_id)
             return
         expected = ledger.get_model(plan.model).output
@@ -974,34 +985,111 @@ def _local_url(path: Path) -> str:
 
 
 def _download(url: str, kind: str, stem: str) -> Path:
-    """Stream ``url`` into the byok output folder. Returns the saved file."""
-    if not references.is_http_url(url):
-        raise ValueError("output URL is not http(s)")
+    """Fetch (http) or copy (local) an output into the byok output folder.
+    Returns the saved file; raises when it cannot be saved. A local source
+    that lives in the system temp folder (a door's decoded result, D-001-a)
+    is consumed by the copy once the copy is safely in place."""
     dest = output_dir()
     dest.mkdir(parents=True, exist_ok=True)
     part = dest / f"{stem}.{uuid.uuid4().hex[:8]}.part"
+    consumed: Path | None = None
     try:
-        with open_url(url, DOWNLOAD_TIMEOUT_S) as resp:
-            status = getattr(resp, "status", 200) or 200
-            if status >= 400:
-                raise OSError(f"HTTP {status}")
-            headers = getattr(resp, "headers", None) or {}
-            ext = _extension(headers.get("Content-Type"), url, kind)
-            total = 0
-            with open(part, "wb") as fh:
-                while True:
-                    chunk = resp.read(DOWNLOAD_CHUNK)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > DOWNLOAD_MAX_BYTES:
-                        raise OSError("output is larger than the download limit")
-                    fh.write(chunk)
+        if references.is_http_url(url):
+            with open_url(url, DOWNLOAD_TIMEOUT_S) as resp:
+                status = getattr(resp, "status", 200) or 200
+                if status >= 400:
+                    raise OSError(f"HTTP {status}")
+                headers = getattr(resp, "headers", None) or {}
+                ext = _extension(headers.get("Content-Type"), url, kind)
+                _copy_into(resp, part)
+        else:
+            source = _local_output_source(url)
+            if source is None:
+                raise OSError("output path is not a file BlockFlow may copy")
+            ext = _extension(None, url, kind)
+            with source.open("rb") as src:
+                _copy_into(src, part)
+            consumed = source if _temp_owned(source) else None
         final = _reserve(dest, stem, ext)
         os.replace(part, final)
+        if consumed is not None:
+            try:
+                consumed.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("could not remove the local output source %s (%s)", consumed.name,
+                               type(exc).__name__)
     finally:
         part.unlink(missing_ok=True)
     return final
+
+
+def _temp_root() -> Path:
+    return Path(os.path.realpath(tempfile.gettempdir()))
+
+
+def _output_roots() -> list[Path]:
+    return [Path(os.path.realpath(root)) for root in output_folder.search_roots()]
+
+
+def _copy_roots() -> list[Path]:
+    """The folders a non-http output may be copied from: the system temp
+    folder (a local door's decoded result lands there, D-001-a) and every
+    output folder (the user's own files)."""
+    return [_temp_root(), *_output_roots()]
+
+
+def _local_output_source(url: str) -> Path | None:
+    """The local file behind a non-http output URL: an ``/outputs/...`` value,
+    a file inside an output folder, or a file inside the system temp folder.
+    Relative paths and anything anywhere else are not copied (no traversal);
+    a path that is not an existing file yields None (the caller's failure
+    path)."""
+    text = str(url or "").strip()
+    if not text or any(c.isspace() for c in text):
+        return None
+    if text.startswith("/outputs/"):
+        try:
+            candidate = output_folder.locate(text)
+        except (ValueError, OSError):
+            return None
+    else:
+        path = Path(text)
+        if not path.is_absolute():
+            return None  # a relative path has no safe base to resolve against
+        candidate = Path(os.path.realpath(path))
+        if not candidate.is_file():
+            return None
+        if not any(candidate.is_relative_to(root) for root in _copy_roots()):
+            return None
+    return candidate if candidate.is_file() else None
+
+
+def _temp_owned(path: Path) -> bool:
+    """True when ``path`` is in the system temp folder but not in any output
+    folder: a local door decodes its result there (D-001-a) and the service
+    owns that cleanup. A file in an output folder is the user's and is never
+    dropped — even when that folder happens to sit under the temp folder."""
+    try:
+        resolved = Path(os.path.realpath(path))
+    except OSError:
+        return False
+    if any(resolved.is_relative_to(root) for root in _output_roots()):
+        return False
+    return resolved.is_relative_to(_temp_root())
+
+
+def _copy_into(src, part: Path) -> None:
+    """Stream ``src`` into ``part``, enforcing the download size cap."""
+    total = 0
+    with part.open("wb") as fh:
+        while True:
+            chunk = src.read(DOWNLOAD_CHUNK)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > DOWNLOAD_MAX_BYTES:
+                raise OSError("output is larger than the download limit")
+            fh.write(chunk)
 
 
 def _remove_files(job_id: str, paths: Sequence[Path]) -> None:
@@ -1013,16 +1101,37 @@ def _remove_files(job_id: str, paths: Sequence[Path]) -> None:
                            type(exc).__name__)
 
 
+def _poll_result_sources(poll: PollResult) -> list[Path]:
+    """The temp-folder files a poll result's outputs live in (a local door
+    decodes its outputs there, D-001-a)."""
+    sources: list[Path] = []
+    for out in poll.outputs:
+        if references.is_http_url(out.url):
+            continue
+        source = _local_output_source(out.url)
+        if source is not None and _temp_owned(source):
+            sources.append(source)
+    return sources
+
+
+def _discarded_sources(result: SubmitResult) -> list[Path]:
+    """The temp-folder files a discarded ``result`` brought in, dropped with
+    the result. An async provider's in-flight result carries no outputs yet:
+    nothing to drop."""
+    return _poll_result_sources(result.initial) if result.initial is not None else []
+
+
 def _complete(store: job_store.JobStore, job_id: str, provider: str, result: PollResult, expected_kind: str,
               key: str, remote_job_id: str) -> None:
-    """Download the outputs and mark the job COMPLETED.
+    """Save the outputs and mark the job COMPLETED.
 
     A cancel can land after the provider finished: it is checked before each
-    download, and the COMPLETED update itself is the last check (the store
+    save, and the COMPLETED update itself is the last check (the store
     refuses it once the job is CANCELLED). Either way no file this job saved
-    is kept, and the cancelled job records the provider-reported charge with
-    a message saying the provider had already finished. The charge is still
-    learned as a price observation: the provider did finish the task."""
+    is kept, the local files it consumed are dropped (D-002-c), and the
+    cancelled job records the provider-reported charge with a message saying
+    the provider had already finished. The charge is still learned as a price
+    observation: the provider did finish the task."""
     _set_phase(job_id, JobPhase.DOWNLOADING)
     cost = _cost(result)
     outputs: list[dict[str, str]] = []
@@ -1031,6 +1140,7 @@ def _complete(store: job_store.JobStore, job_id: str, provider: str, result: Pol
     for index, out in enumerate(result.outputs, start=1):
         if store.is_cancel_requested(job_id):
             _remove_files(job_id, saved)
+            _remove_files(job_id, _poll_result_sources(result))
             _price_check(store, job_id, cost)
             _cancel_after_finish(store, job_id, provider, remote_job_id, cost)
             return

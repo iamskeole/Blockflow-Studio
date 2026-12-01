@@ -1,4 +1,4 @@
-# Task-003 (parked — trigger: task-002 done) — the ledger: three local image models
+# Task-003 (todo — current) — the ledger: three local image models
 
 **Created:** 2026-12-01. WP1 step 3.
 

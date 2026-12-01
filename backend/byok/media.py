@@ -1,9 +1,12 @@
 """Turn references into URLs the provider can fetch.
 
-Public ``http(s)://`` and ``asset://`` URLs pass through unchanged. Local files
-are uploaded through the provider's own upload API; when that is unavailable
-(PiAPI plan gate, file over the cap, unsupported type) the shared tmpfiles
-helper is used instead. Uploaders are injected so tests use fakes.
+Public ``http(s)://`` and ``asset://`` URLs pass through unchanged, except for
+the ``local`` provider: its references are files on this machine (the door
+inlines them), so a non-file reference is a validation error and a local file
+passes through as its resolved path without any upload. Other providers
+upload local files through the provider's own upload API; when that is
+unavailable (PiAPI plan gate, file over the cap, unsupported type) the shared
+tmpfiles helper is used instead. Uploaders are injected so tests use fakes.
 """
 
 from __future__ import annotations
@@ -48,16 +51,26 @@ def prepare_reference(
     fallback_uploader: FallbackUploader | None = None,
     resolve_local: Callable[[str], Path] = default_resolve_local,
 ) -> str:
-    """Return a URL for ``ref`` that ``provider`` can fetch."""
+    """A URL for ``ref`` that ``provider`` can fetch — or, for the ``local``
+    provider, the reference's local path: it stays on disk and the adapter
+    inlines the file (no upload, no public link, D-002-b)."""
     url = (ref.url or "").strip()
     if not url:
         raise ProviderError("validation", "A reference has no file or URL.", provider=provider, retryable=False)
     if url.lower().startswith(_PASS_THROUGH):
+        if provider == "local":
+            # The local door has no fetch route and no asset library: it can
+            # only inline files from this machine.
+            what = "a provider asset" if url.lower().startswith("asset://") else "a remote URL"
+            raise ProviderError("validation", f"Local references are files on this machine; this one is {what}.",
+                                provider=provider, retryable=False)
         return url
     path = resolve_local(url)
     if not path.is_file():
         raise ProviderError("validation", f"Reference file not found: {path.name}", provider=provider,
                             retryable=False)
+    if provider == "local":
+        return str(path)
     try:
         return uploader(path, api_key)
     except ProviderError as err:
