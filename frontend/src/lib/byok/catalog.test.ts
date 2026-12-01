@@ -19,8 +19,9 @@ const ids = (models: Array<{ id: string }>) => models.map((m) => m.id)
 
 describe('providers', () => {
   it('lists providers in payload order with display names', () => {
-    expect(providerIds(CATALOG_BOTH)).toEqual(['kie', 'piapi'])
+    expect(providerIds(CATALOG_BOTH)).toEqual(['kie', 'piapi', 'local'])
     expect(providerName(CATALOG_BOTH, 'piapi')).toBe('PiAPI')
+    expect(providerName(CATALOG_BOTH, 'local')).toBe('Local')
     expect(providerName(CATALOG_BOTH, 'unknown')).toBe('unknown')
   })
 

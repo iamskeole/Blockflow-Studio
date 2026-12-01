@@ -1,4 +1,4 @@
-# Task-001 (todo — current) — the LocalAdapter: OpenAI image client through the gateway
+# Task-001 (done) — the LocalAdapter: OpenAI image client through the gateway
 
 **Created:** 2026-12-01 (tracker scoping session). WP1 step 1 of the image PoC
 (D-BF1).
@@ -118,8 +118,70 @@ settings store, with every gate green.
 
 ## decisions
 
-- (record here as made) D-BF7: route form = ______; response shape = ______;
-  edit input form = ______; door size constraints = ______.
-- D-001-a: temp-file home for decoded b64 outputs before the service moves
-  them to the output folder (task-002): lean `tempfile.mkdtemp` per job,
+- **D-BF7 (settled by the live probe, 2026-12-01, window at
+  `/tmp/bf-task001-probe/` — the first GPU window run under the protocol now
+  documented in the AGENTS.md preamble):**
+  - **Route form:** both addressings work — `POST /upstream/<alias>/v1/...`
+    (explicit) and bare `POST /v1/...` with a `model` field the gateway
+    routes on. The adapter uses the **upstream form** (explicit; no reliance
+    on the gateway parsing the body for routing).
+  - **Response shape:** `200` JSON `{"created": <unix-ts>, "data": [{
+    "b64_json": <base64 PNG>, "generation_info": <str>}], "output_format":
+    "png"}`. **No `url` on this build** (the shim only emits b64); the
+    adapter still passes a real http(s) `data[].url` through, defensively.
+  - **Edit input form:** **multipart only** — JSON body is rejected with
+    `400 {"error": "Content-Type must be multipart/form-data"}`. Fields:
+    files `image[]` (repeatable; legacy `image` fallback) and `prompt`
+    (required), optional `n`, `size`, `mask`, `output_format`. Both the
+    upstream and the bare form accept it.
+  - **Door size constraints (klein, sd-cpp build 52491bd):** `size` is a
+    `"WxH"` string; `256x256` accepted (no floor rejected it); omitted
+    `size` falls back to the door's default, **512x512** on this door
+    (owner's fast-iteration default, 11-27) — and an **edit with no `size`
+    keeps that default, it does not follow the reference dimensions** on
+    this build (the H3 door's yaml claims follow-reference; the klein edit
+    output measured 512x512 from a 320x240 reference). An explicit `size`
+    always wins. The adapter therefore sends `size` whenever the request
+    has one, and otherwise lets the door choose.
+  - **Error shapes:** `401 {"src":"llama-swap","error":{"message":
+    "unauthorized: invalid or missing API key","type":
+    "authentication_error"}}`; unknown model on the bare form `404 {"error":
+    {"message": "no router for requested model",…}}`; unknown door on the
+    upstream form `404 {"error":{"message": "model not found",…}}` — both
+    map to `unsupported` naming the alias. Door-level parameter rejections
+    come back as `400` with `{"error": "<message>"}` (e.g. `prompt required`,
+    `invalid params`).
+  - **Timings (klein, this box):** cold boot ~5 s (files in page cache),
+    256² t2i 10.5 s cold / **1.5 s warm**, 512² edit **~5.3 s** warm. The
+    vLLM revival after the window took ~64 s (boot + 1 token) from a drained
+    card.
+- **D-001-a:** temp-file home for decoded b64 outputs before the service
+  moves them to the output folder (task-002): `tempfile.mkdtemp` per job,
   cleaned by the service's existing output-removal path.
+- **D-001-b:** the `ProviderRequest` for an i2i edit carries only JSON-safe
+  data — `body = {"model", "prompt", "image": [<local path>…]}` with
+  `Content-Type: multipart/form-data` (no boundary yet); `submit` reads the
+  file bytes and encodes the `image[]` parts (single boundary), so the job
+  request record stays serialisable and the key never appears in the body
+  (Authorization header only).
+- **D-001-c:** `poll` keeps its registry in a module-level dict keyed by
+  `remote_job_id` (process-local, per the task spec); it is not part of any
+  stored state, so a restart loses it by construction.
+
+## close (2026-12-01)
+
+Gates green: ruff; `uv run pytest tests/ -q` → 3380 passed / 28 skipped
+(fastmcp-gated MCP suite run separately with `--with fastmcp` → 544 passed);
+tsc; ESLint (0 errors, pre-existing warnings only); Vitest 2470/2470;
+production build; `uv run python tests/test_public_tree.py -q`;
+catalog fixture regenerated (`uv run python tests/test_byok_catalog_fixture.py`,
+status-contract fixture byte-identical).
+
+Ripples absorbed in the same commit (all exact-set pins updated, none
+weakened): settings store + routes and the no-browser-storage guard gained
+`local_gateway_key`; the balances suite gained the static-unavailable local
+row and the three-provider result set; the MCP `list_models` fixture view
+gained the local provider; the frontend catalog test lists the third
+provider; the AGENTS.md quick-facts provider row now names `local`. The
+local key's Settings UI (paste + validate) and the picker are task-004, per
+PLAN §4 — deliberately not part of this task.

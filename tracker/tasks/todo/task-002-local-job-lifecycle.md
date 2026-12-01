@@ -1,10 +1,10 @@
-# Task-002 (parked — trigger: task-001 done) — local job lifecycle: references, outputs, resume, cancel
+# Task-002 (todo — current) — local job lifecycle: references, outputs, resume, cancel
 
 **Created:** 2026-12-01. WP1 step 2.
 
 ## Trigger
 
-task-001 is done (the `local` adapter + registry land; gates green).
+Fired 2026-12-01: task-001 is done (the `local` adapter + registry landed; gates green).
 
 ## goal
 

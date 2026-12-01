@@ -4,8 +4,9 @@ Runs the full HTTP path against the real settings store via TestClient and
 asserts the state written to the store and the exact response bodies.
 
 Credential contract (BYOK hardening):
-  - names are allow-listed (kie_api_key, piapi_api_key, openrouter_api_key);
-    any other name is 404 on every verb and nothing is written;
+  - names are allow-listed (kie_api_key, piapi_api_key, openrouter_api_key,
+    local_gateway_key); any other name is 404 on every verb and nothing is
+    written;
   - no response ever contains a stored key value — only
     {name, configured, last4, updated_at};
   - PUT trims and rejects empty, whitespace-containing, non-printable,
@@ -28,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 from backend import settings_store  # noqa: E402
 from backend.settings_routes import router as settings_router  # noqa: E402
 
-ALLOWED = ["kie_api_key", "piapi_api_key", "openrouter_api_key"]
+ALLOWED = ["kie_api_key", "piapi_api_key", "openrouter_api_key", "local_gateway_key"]
 KIE_KEY = "kie-SECRET-0123456789abcdWXYZ"
 
 

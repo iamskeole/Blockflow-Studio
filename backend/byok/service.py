@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------ settings
 
-CREDENTIALS: dict[str, str] = {"kie": "kie_api_key", "piapi": "piapi_api_key"}
+CREDENTIALS: dict[str, str] = {"kie": "kie_api_key", "piapi": "piapi_api_key", "local": "local_gateway_key"}
 
 POLL_INITIAL_S = 3.0
 POLL_BACKOFF = 1.5

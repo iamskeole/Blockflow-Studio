@@ -93,7 +93,7 @@ bugs, and report them (see [Beta status](#beta-status)).
 | Ports | frontend `47300`, backend `47301`; override with `FRONTEND_PORT` / `BACKEND_PORT`. Both listen on `127.0.0.1`; `BLOCKFLOW_ALLOWED_ORIGINS` (environment or the repository `.env`) or a stored `allowed_origins` preference with at least one origin makes both listen on every IPv4 address, for use from another device (the backend too: uploads, character files, Video FX and the updater call its port directly, `lib/backend-url.ts`). Example: `BLOCKFLOW_ALLOWED_ORIGINS=http://192.168.1.20:47300 uv run app.py`. Anyone on the same network can then open the app and see generated files; the backend accepts changes only from the listed origins. Decided at each start of either server (a restart applies a change) by `frontend_host` in `backend/app_update/launcher_protocol.py`, which reads that one preference read-only |
 | User data | settings database (keys), jobs, runs, flows. Default: macOS `~/Library/Application Support/BlockFlow Studio`, Windows `%LOCALAPPDATA%\BlockFlow Studio`, Linux `$XDG_DATA_HOME/blockflow-studio` or `~/.local/share/blockflow-studio`. `BLOCKFLOW_DATA_DIR` (or `BLOCKFLOW_HOME`) overrides it. |
 | Output folder | `<user data>/output` unless the user chose another in the Welcome dialog or in Settings, then Files & history |
-| Providers | Kie and PiAPI, described by the capability ledger in `backend/byok/` |
+| Providers | Kie, PiAPI and the fork's `local` provider (the box's llama-swap gateway), described by the capability ledger in `backend/byok/` |
 | Repository | `Hearmeman24/Blockflow-Studio` (also in `package.json` and `backend/app_update/settings.py`; `tests/test_repo_identity.py` keeps them in step) |
 
 ## Set up BlockFlow Studio for a user

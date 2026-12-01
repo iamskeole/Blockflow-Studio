@@ -13,9 +13,14 @@ from backend.byok.providers.base import (
     SubmitResult,
 )
 from backend.byok.providers.kie import KieAdapter
+from backend.byok.providers.local import LocalAdapter
 from backend.byok.providers.piapi import PiAPIAdapter
 
-ADAPTERS: dict[str, type[ProviderAdapter]] = {"kie": KieAdapter, "piapi": PiAPIAdapter}
+ADAPTERS: dict[str, type[ProviderAdapter]] = {
+    "kie": KieAdapter,
+    "piapi": PiAPIAdapter,
+    "local": LocalAdapter,
+}
 
 
 def get_adapter(provider: str, transport: Transport | None = None, retry: RetryPolicy | None = None) -> ProviderAdapter:

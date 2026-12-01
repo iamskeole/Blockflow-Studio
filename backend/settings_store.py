@@ -37,7 +37,7 @@ DB_PATH: Path = config.RUN_HISTORY_DB_PATH
 
 # Kie and PiAPI drive generation. openrouter_api_key is optional and only
 # used by the Prompt Writer block (backend/prompt_writer/).
-ALLOWED_CREDENTIALS: tuple[str, ...] = ("kie_api_key", "piapi_api_key", "openrouter_api_key")
+ALLOWED_CREDENTIALS: tuple[str, ...] = ("kie_api_key", "piapi_api_key", "openrouter_api_key", "local_gateway_key")
 MAX_CREDENTIAL_LENGTH = 512
 # Shown only when the key is long enough that four characters reveal little.
 MIN_LENGTH_FOR_LAST4 = 12

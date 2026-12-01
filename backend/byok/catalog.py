@@ -32,6 +32,7 @@ from backend.byok.spec import (
 
 NOT_ON_PIAPI = "Not offered by PiAPI"
 NOT_ON_KIE = "Not offered by Kie"
+NOT_ON_LOCAL = "Not offered by Local"
 
 
 def _unsupported(mode: str, reason: str) -> ModeSpec:
@@ -486,7 +487,8 @@ def _upscaler(provider: str) -> ProviderOffering:
 
 
 def _absent(provider: str) -> ProviderOffering:
-    return ProviderOffering(provider=provider, offered=False, reason=NOT_ON_PIAPI if provider == "piapi" else NOT_ON_KIE)
+    reason = {"piapi": NOT_ON_PIAPI, "kie": NOT_ON_KIE}.get(provider, NOT_ON_LOCAL)
+    return ProviderOffering(provider=provider, offered=False, reason=reason)
 
 
 _SD_IMG_FORMATS = ("jpeg", "jpg", "png", "webp", "bmp", "tiff", "gif")
@@ -496,33 +498,37 @@ CATALOG: tuple[ModelEntry, ...] = (
         _kie_seedance("bytedance/seedance-2", resolutions=("480p", "720p", "1080p", "4k"),
                       image_formats=_SD_IMG_FORMATS),
         _piapi_seedance("seedance-2", resolutions=("480p", "720p", "1080p"), default_res="480p"),
+        _absent("local"),
     )),
     ModelEntry("seedance-2-fast", "Seedance 2 Fast", "video", False, (
         _kie_seedance("bytedance/seedance-2-fast", resolutions=("480p", "720p"), image_formats=_SD_IMG_FORMATS),
         _piapi_seedance("seedance-2-fast", resolutions=("480p", "720p"), default_res="480p"),
+        _absent("local"),
     )),
     ModelEntry("seedance-2-mini", "Seedance 2 Mini", "video", False, (
         _kie_seedance("bytedance/seedance-2-mini", resolutions=("480p", "720p"),
                       image_formats=("jpeg", "jpg", "png", "webp", "gif")),
         _piapi_seedance("seedance-2-mini", resolutions=("480p", "720p"), default_res="720p"),
+        _absent("local"),
     )),
     ModelEntry("seedance-2.5", "Seedance 2.5", "video", False, (
         _kie_seedance("bytedance/seedance-2-5", resolutions=("480p", "720p", "1080p"),
                       image_formats=("jpeg", "jpg", "png", "webp"), v25=True),
         _piapi_seedance_25(),
+        _absent("local"),
     )),
-    ModelEntry("kling-4.0", "Kling 4.0", "video", False, (_kie_kling(flash=False), _piapi_kling(flash=False))),
-    ModelEntry("kling-4.0-flash", "Kling 4.0 Flash", "video", False, (_kie_kling(flash=True), _piapi_kling(flash=True))),
-    ModelEntry("wan-3.0", "Wan 3.0", "video", True, (_kie_wan("wan/3-0-video"), _absent("piapi"))),
-    ModelEntry("wan-3.0-prime", "Wan 3.0 Prime", "video", True, (_kie_wan("wan/3-0-video-prime"), _absent("piapi")),
+    ModelEntry("kling-4.0", "Kling 4.0", "video", False, (_kie_kling(flash=False), _piapi_kling(flash=False), _absent("local"))),
+    ModelEntry("kling-4.0-flash", "Kling 4.0 Flash", "video", False, (_kie_kling(flash=True), _piapi_kling(flash=True), _absent("local"))),
+    ModelEntry("wan-3.0", "Wan 3.0", "video", True, (_kie_wan("wan/3-0-video"), _absent("piapi"), _absent("local"))),
+    ModelEntry("wan-3.0-prime", "Wan 3.0 Prime", "video", True, (_kie_wan("wan/3-0-video-prime"), _absent("piapi"), _absent("local")),
                fast=True),
-    ModelEntry("seedream-5-pro", "Seedream 5 Pro", "image", True, (_kie_seedream("5-pro"), _piapi_seedream("pro"))),
-    ModelEntry("seedream-5-flash", "Seedream 5 Flash", "image", True, (_kie_seedream("5-flash"), _absent("piapi"))),
-    ModelEntry("seedream-5-lite", "Seedream 5 Lite", "image", True, (_absent("kie"), _piapi_seedream("lite"))),
-    ModelEntry("seedream-5.5", "Seedream 5.5", "image", True, (_kie_seedream("5-5"), _absent("piapi"))),
-    ModelEntry("gpt-image-2.6", "GPT Image 2.6", "image", False, (_kie_gpt_image(), _absent("piapi"))),
-    ModelEntry("minimax-h3-image", "MiniMax H3 Image", "image", True, (_kie_minimax_h3(), _absent("piapi"))),
-    ModelEntry("image-upscaler", "Image Upscaler", "image", False, (_upscaler("kie"), _upscaler("piapi")),
+    ModelEntry("seedream-5-pro", "Seedream 5 Pro", "image", True, (_kie_seedream("5-pro"), _piapi_seedream("pro"), _absent("local"))),
+    ModelEntry("seedream-5-flash", "Seedream 5 Flash", "image", True, (_kie_seedream("5-flash"), _absent("piapi"), _absent("local"))),
+    ModelEntry("seedream-5-lite", "Seedream 5 Lite", "image", True, (_absent("kie"), _piapi_seedream("lite"), _absent("local"))),
+    ModelEntry("seedream-5.5", "Seedream 5.5", "image", True, (_kie_seedream("5-5"), _absent("piapi"), _absent("local"))),
+    ModelEntry("gpt-image-2.6", "GPT Image 2.6", "image", False, (_kie_gpt_image(), _absent("piapi"), _absent("local"))),
+    ModelEntry("minimax-h3-image", "MiniMax H3 Image", "image", True, (_kie_minimax_h3(), _absent("piapi"), _absent("local"))),
+    ModelEntry("image-upscaler", "Image Upscaler", "image", False, (_upscaler("kie"), _upscaler("piapi"), _absent("local")),
                description="Kie and PiAPI run different upscaler models."),
 )
 

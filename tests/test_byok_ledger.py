@@ -305,7 +305,7 @@ def test_catalog_payload_lists_modes_kinds_unverified_and_unsupported():
 
 def test_catalog_payload_ignores_unknown_provider_names():
     payload = ledger.catalog_payload({"kie", "bogus"})
-    assert set(payload["providers"]) == {"kie", "piapi"}
+    assert set(payload["providers"]) == {"kie", "piapi", "local"}
 
 
 def test_unverified_entries_are_well_formed():

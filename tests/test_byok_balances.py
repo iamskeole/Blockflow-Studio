@@ -168,7 +168,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", db_path)
     monkeypatch.setattr(settings_store, "DB_PATH", db_path)
     settings_store.init_db()
-    transports: dict[str, FakeTransport] = {"kie": FakeTransport(), "piapi": FakeTransport()}
+    transports: dict[str, FakeTransport] = {"kie": FakeTransport(), "piapi": FakeTransport(),
+                                            "local": FakeTransport()}
 
     def factory(provider, **kw):
         return get_adapter(provider, transport=transports[provider], retry=FAST)
@@ -188,13 +189,26 @@ def _by_provider(result):
 def test_unconfigured_providers_are_reported_without_a_call(env):
     transports, _ = env
     result = _by_provider(balances.get_balances())
-    assert set(result) == {"kie", "piapi"}
+    assert set(result) == {"kie", "piapi", "local"}
     for provider, entry in result.items():
         assert entry["configured"] is False
         assert entry["status"] == "not_configured"
-        assert entry["label"] in ("Kie", "PiAPI")
+        assert entry["label"] in ("Kie", "PiAPI", "Local")
         assert "amount" not in entry
     assert transports["kie"].calls == [] and transports["piapi"].calls == []
+    assert transports["local"].calls == []
+
+
+def test_configured_local_balance_is_unavailable_without_a_call(env):
+    # A local door has no account: one static row, no network, no guess.
+    transports, _ = env
+    settings_store.set_credential("local_gateway_key", "gw-LOCAL-SECRET-1234567890")
+    entry = _by_provider(balances.get_balances())["local"]
+    assert entry["configured"] is True
+    assert entry["status"] == "unavailable"
+    assert entry["message"] == "Local inference has no account balance."
+    assert "amount" not in entry
+    assert transports["local"].calls == []
 
 
 def test_one_provider_failing_does_not_fail_the_other(env):
@@ -330,7 +344,9 @@ def test_balances_route_shape_and_no_key_in_output(client, caplog):
     body = res.json()
     assert body["ok"] is True
     entries = _by_provider(body["balances"])
-    assert [b["provider"] for b in body["balances"]] == ["kie", "piapi"]
+    assert [b["provider"] for b in body["balances"]] == ["kie", "piapi", "local"]
+    assert entries["local"] == {"provider": "local", "label": "Local", "configured": False,
+                                "status": "not_configured", "fetched_at": entries["local"]["fetched_at"]}
     assert entries["piapi"] == {"provider": "piapi", "label": "PiAPI", "configured": True, "status": "ok",
                                 "amount": 7.5, "unit": "usd", "usd_equivalent": 7.5,
                                 "fetched_at": entries["piapi"]["fetched_at"]}

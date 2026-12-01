@@ -5,6 +5,48 @@ moves the plan). Ends with the decision checklist and the queue.
 
 ---
 
+Updated 2026-12-01, later still (**task-001 closed: the LocalAdapter ships; D-BF7 settled by live probe; task-002 is now current**):
+
+- **D-BF7 settled** by the live probe (first GPU window run under the window
+  protocol now documented in the AGENTS.md preamble; answers and timings in
+  the task file's decisions). The adapter uses the explicit upstream form
+  `POST /upstream/<alias>/v1/...`; t2i is JSON, edit is multipart-only
+  (`image[]` files); responses are `data[].b64_json` (no `url` on this
+  build; a real one would be passed through); `size` is a `"WxH"` string
+  sent only when present (the door defaults to 512²; this build's edit does
+  not follow reference dimensions); 401/404/400 shapes recorded.
+- **Shipped** (`backend/byok/providers/local.py` + registry, TDD — 30 new
+  tests in `tests/test_byok_local_provider.py`, all mocked transport):
+  `build_request` (t2i JSON / i2i multipart with inlined local references —
+  the request record stays JSON-safe, D-001-b), `submit` (one synchronous
+  call, never retried inside the call, 1800 s timeout, b64 → job-scoped
+  temp file, `SubmitResult(initial=PollResult(COMPLETED, "done", cost
+  (0, "local")))`, D-001-a), `poll` (module-level registry, D-001-c; an
+  unknown id after a restart says so and is not retried), `validate_key`
+  (keyed `GET /v1/models`; a down gateway is neutral, a bad key is not),
+  `get_balance` (static `unavailable` — a local door has no account),
+  `upload_file` (refused — local references are inlined). Registry in one
+  change: `PROVIDERS`/`PROVIDER_NAMES`, `ADAPTERS`, `CREDENTIALS`,
+  `ALLOWED_CREDENTIALS` (`local_gateway_key`), `_absent("local")` on all
+  15 ledger models, catalog fixture regenerated.
+- **Ripples (all exact-set pins updated, none weakened):** settings
+  store/routes + the no-browser-storage guard now include
+  `local_gateway_key`; the balances suite gained the local row (unconfigured
+  = not_configured, configured = one static unavailable row, zero network
+  calls); MCP `list_models` reports the third provider (full MCP support is
+  task-005); the frontend catalog test and the AGENTS.md quick-facts row
+  name `local`. The local key's Settings UI stays task-004, per PLAN §4.
+- **Gates:** ruff; pytest 3380 passed / 28 skipped (fastmcp suite 544
+  passed, run with `--with fastmcp`); tsc; ESLint 0 errors; Vitest
+  2470/2470; production build; public-tree check. The probe's window left
+  the box as found (vLLM `qwen3.8-27b` revived, card drained after unload).
+
+**Queue:** `todo/` now holds **task-002** (local job lifecycle — current
+task; its trigger fired with this close). Parked on their triggers:
+003–006 (WP1), 007–010 (WP2), 011–016 (owner triggers).
+
+---
+
 Updated 2026-12-01, later (**owner's follow-ups: the tracker is committed, the forecast is durable**):
 the owner ruled on the tracker's status — **this is our fork, so we set our
 own rules: `tracker/` is committed** (not git-ignored) so the plan, queue
@@ -92,12 +134,12 @@ task). Parked on their triggers: 002–006 (each = previous task done),
 - [x] D-BF4 — images: synchronous call in `submit`; cancel discards, door finishes
 - [x] D-BF5 — local model ledger id = the gateway alias
 - [x] D-BF6 — tracker/ is **committed to the fork** (owner, 2026-12-01: fork rules; box-failure recovery; excluded from any upstream PR; kept clean of the upstream test's vocabulary)
-- [ ] D-BF7 — gateway route form + response shape (pending in task-001, by live probe)
+- [x] D-BF7 — gateway route form + response shape (settled by the task-001 live probe, 2026-12-01: upstream form, JSON t2i / multipart edit, b64_json out)
 - [ ] D-BF8 — H3 video quant start (pending in task-007; lean: pruned Q3_K FL2VA)
 
 ## Queue
 
-- **todo/** (oldest = current): task-001 local image client
+- **todo/** (oldest = current): task-002 local job lifecycle
 - **parked/**: task-002 job lifecycle → task-003 ledger image models →
   task-004 frontend key + picker → task-005 MCP/budget → task-006 live PoC
   verification (WP1); task-007 H3 video door → task-008 local video execution
