@@ -1,5 +1,27 @@
 # AGENTS.md: BlockFlow Studio
 
+**Fork mission (read before anything else).** This fork unbundles the app
+from the closed cloud providers: a third, local byok provider sends
+generation to the box's llama-swap gateway (127.0.0.1:8081) over the stock
+stable-diffusion.cpp engines (images first, MiniMax H3 video second), while
+Kie and PiAPI stay available. Where this preamble and the upstream text
+below disagree, the fork mission wins; the upstream engineering rules (TDD,
+the capability ledger, the gates, the boundaries) stay in force for all work
+here.
+
+**Working state.** The fork plan is `tracker/PLAN.md`; current status is
+`tracker/STATUS.md`. The current task is always the oldest file in
+`tracker/tasks/todo/` — when asked to "pick the next task": move it to
+`tracker/tasks/doing/`, work it to its acceptance criteria, move it to
+`tracker/tasks/done/`, and update `tracker/STATUS.md`. Tasks waiting on a
+trigger live in `tracker/tasks/parked/` and enter `todo/` only when their
+trigger fires, so they never become the current task. Each task carries
+`## blockers` and `## decisions` — surface blockers before guessing, and
+record new decisions in the task file. `tracker/` is fork-owned working
+state, **committed to the fork** (the recovery path on box failure; excluded
+from any upstream PR) and never read from or linked to by other tracked
+files (this preamble excepted).
+
 **What this is.** BlockFlow Studio is a local app for building left-to-right
 pipelines of blocks that generate images and videos with the user's own Kie and
 PiAPI API keys. A FastAPI backend and a Next.js frontend run on the user's
